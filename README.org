@@ -14,20 +14,38 @@ and tag for a day, week, month, year or custom range.
 #+END_SRC
 
 * Usage
-=M-x org-stat= opens today's dashboard.
+=M-x org-stat= opens today's dashboard. Reopening it keeps the tab, tag filter
+and kind of period, moved to today; a custom range keeps its dates.
 
-| Key       | Action                       |
-|-----------+------------------------------|
-| =d w m y= | Day, week, month, year       |
-| =r=       | Custom range                 |
-| =[ ]=     | Previous / next period       |
-| =1…9=     | Switch tab                   |
-| =f x=     | Filter by tag / clear filter |
-| =g=       | Rescan agenda files          |
-| =b=       | Back from a day view         |
-| =q=       | Quit                         |
+| Key       | Action                                          |
+|-----------+-------------------------------------------------|
+| =d w m y= | Day, week, month, year                          |
+| =r=       | Custom range                                    |
+| =[ ]=     | Previous / next period                          |
+| =1…9=     | Switch tab                                      |
+| =f x=     | Filter by tag / clear filter                    |
+| =o=       | Visit the clocked task                          |
+| =p=       | Start a Pomodoro on the task at point, or stop  |
+| =n=       | Open the daily note                             |
+| =g=       | Rescan agenda files                             |
+| =b=       | Back from a day view                            |
+| =q=       | Quit                                            |
 
+Hints under the tabs follow =org-stat-mode-map=, so rebound keys show up there.
 Only =org-agenda-files= are scanned; set =org-stat-directory= to narrow them.
+
+** Daily notes
+Set =org-stat-daily-note-function= to show the note of a day under its timeline
+and open it with =n=. It receives the time of the day's midnight, e.g. for
+org-roam style =daily/<id>-YYYY_MM_DD.org= files:
+
+#+BEGIN_SRC emacs-lisp
+(setq org-stat-daily-note-function
+      (lambda (time)
+        (car (file-expand-wildcards
+              (expand-file-name (format-time-string "daily/*-%Y_%m_%d.org" time)
+                                org-directory)))))
+#+END_SRC
 
 * Custom widgets
 Each tab in =org-stat-tabs= lists widgets top to bottom. Register your own
