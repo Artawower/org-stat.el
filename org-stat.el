@@ -43,23 +43,25 @@
   "Limit agenda files to this directory and its subdirectories."
   :type '(choice (const nil) directory))
 
-(defcustom org-stat-default-period 'week
-  "Previous complete period to show, or a number of days ending yesterday."
+(defcustom org-stat-default-period 'day
+  "Period containing today to open, or a number of days ending today."
   :type '(choice (const day) (const week) (const month) (const year) natnum))
 
-(defcustom org-stat-default-tab 'all
-  "Section to open in a new dashboard."
-  :type '(choice (const all) (const heatmap) (const timeline) (const tasks) (const tags)))
+(defcustom org-stat-default-tab 1
+  "Number of the tab in `org-stat-tabs' to open in a new dashboard."
+  :type 'natnum)
 
-(defconst org-stat--tags-tab '(tags "#" "Tags"))
-
-(defcustom org-stat-tabs `((all "◈" "All") (heatmap "▦" "Heatmap")
-                           (timeline "◷" "Timeline") (tasks "◆" "Tasks")
-                           ,org-stat--tags-tab)
-  "Dashboard tabs in display order, each with a custom icon and label.
-Include each tab once."
-  :type '(repeat (list (choice (const all) (const heatmap) (const timeline) (const tasks) (const tags))
-                       (string :tag "Icon") (string :tag "Label"))))
+(defcustom org-stat-tabs
+  '((:name "All"      :icon "◈" :widgets (clock heatmap timeline tasks tags))
+    (:name "Heatmap"  :icon "▦" :widgets (heatmap))
+    (:name "Timeline" :icon "◷" :widgets (clock timeline))
+    (:name "Tasks"    :icon "◆" :widgets (tasks))
+    (:name "Tags"     :icon "#" :widgets (tags)))
+  "Dashboard tabs in display order, each listing its widgets top to bottom.
+Widgets are names registered with `org-stat-define-widget'."
+  :type '(repeat (list (const :name) (string :tag "Name")
+                       (const :icon) (string :tag "Icon")
+                       (const :widgets) (repeat (symbol :tag "Widget")))))
 
 (defcustom org-stat-heatmap-scale '((0 "·") (1 "░") (60 "▒") (180 "▓") (360 "█"))
   "Minimum minutes and single-column glyphs, ascending from zero.
@@ -95,7 +97,7 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   :type '(choice (const :tag "Automatic" nil) natnum))
 
 (defcustom org-stat-clock-width 54
-  "Maximum width of the live clock on Timeline, or nil to hide it."
+  "Maximum width of the live clock widget, or nil to hide it."
   :type '(choice (const :tag "Hidden" nil) natnum))
 
 (defcustom org-stat-timeline-glyphs '("━" "┄")
@@ -144,18 +146,37 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
 (defconst org-stat--untagged "[untagged]")
 (defconst org-stat--hints '("d day" "w week" "m month" "y year" "r range" "[ ] move"
                            "f tag" "g refresh" "q quit"))
-(defvar-local org-stat--clock-region nil)
-(defvar-local org-stat--clock-timer nil)
+(defvar-local org-stat--live nil
+  "Dynamic widgets on screen in buffer order, as (NAME START . END).")
+(defvar-local org-stat--timer nil)
+(defvar-local org-stat--layout nil
+  "Last `org-stat-content-width' and `org-stat-margin', for redraws.")
 (defvar-local org-stat--windows nil)
 (defvar-local org-stat--filter nil)
 (defvar-local org-stat--all-tasks nil)
 (defvar-local org-stat--window-width nil)
-(defvar org-stat--margin "")
-(defvar org-stat--width nil)
+(defvar org-stat-margin ""
+  "Indentation that centers widgets in the window.")
+(defvar org-stat-content-width nil
+  "Columns available to widgets after `org-stat-margin'.")
 
-(cl-defstruct org-stat--day date spans minutes)
-(cl-defstruct org-stat--task marker minutes title file tags spans)
-(cl-defstruct org-stat--report days tasks total tags)
+(defvar org-stat--widgets nil
+  "Registered widgets, as an alist of names and property lists.")
+
+(defun org-stat-define-widget (name &rest properties)
+  "Register widget NAME for use in `org-stat-tabs'.
+PROPERTIES are :title and :icon for its heading, :render, a function
+that receives an `org-stat-report' and inserts the widget at point, and
+:dynamic, non-nil to redraw it every second while the dashboard is visible.
+Render functions indent lines by `org-stat-margin', stay within
+`org-stat-content-width' columns and may insert nothing to hide the widget."
+  (declare (indent 1))
+  (setf (alist-get name org-stat--widgets) properties)
+  name)
+
+(cl-defstruct org-stat-day date spans minutes)
+(cl-defstruct org-stat-task marker minutes title file tags spans)
+(cl-defstruct org-stat-report days tasks total tags)
 
 (defvar-local org-stat--tab nil)
 (defvar-local org-stat--report nil)
@@ -267,7 +288,7 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
           (pop spans))
         (when (and spans (< (caar spans) to))
           (push (cons (max from (caar spans)) to) slices))
-        (aset days i (make-org-stat--day :date date :minutes (org-stat--total slices)
+        (aset days i (make-org-stat-day :date date :minutes (org-stat--total slices)
                                          :spans (nreverse slices)))
         (setq from to)))
     days))
@@ -275,7 +296,7 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
 (defun org-stat--task (marker spans)
   (org-with-point-at marker
     (let ((heading (org-at-heading-p)))
-      (make-org-stat--task
+      (make-org-stat-task
        :marker marker :minutes (org-stat--total spans) :spans spans
        :title (if heading (substring-no-properties (org-get-heading t t t t)) "(file)")
        :tags (mapcar #'substring-no-properties
@@ -288,13 +309,13 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
     (maphash (lambda (marker clocks)
                (push (org-stat--task marker (org-stat--merge clocks)) tasks))
              (org-stat--collect (org-stat--midnight start) (org-stat--midnight end)))
-    (cl-sort tasks #'> :key #'org-stat--task-minutes)))
+    (cl-sort tasks #'> :key #'org-stat-task-minutes)))
 
 (defun org-stat--categories (task)
-  (or (org-stat--task-tags task) (list org-stat--untagged)))
+  (or (org-stat-task-tags task) (list org-stat--untagged)))
 
 (defun org-stat--task-union (tasks)
-  (org-stat--merge (mapcan (lambda (task) (copy-sequence (org-stat--task-spans task))) tasks)))
+  (org-stat--merge (mapcan (lambda (task) (copy-sequence (org-stat-task-spans task))) tasks)))
 
 (defun org-stat--tag-totals (tasks)
   "Count intersecting clocks once per tag, even across different tasks."
@@ -313,7 +334,7 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
                                org-stat--all-tasks)
                  org-stat--all-tasks))
          (spans (org-stat--task-union rows)))
-    (make-org-stat--report :total (org-stat--total spans) :tasks rows
+    (make-org-stat-report :total (org-stat--total spans) :tasks rows
                            :tags (org-stat--tag-totals rows)
                            :days (org-stat--daily (nth 1 org-stat--view) (nth 2 org-stat--view) spans))))
 
@@ -332,32 +353,53 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   (org-stat--date date org-stat-row-date-format))
 
 (defun org-stat--label-width (days)
-  (cl-loop for day across days maximize (string-width (org-stat--row-date (org-stat--day-date day)))))
+  (cl-loop for day across days maximize (string-width (org-stat--row-date (org-stat-day-date day)))))
 
 (defun org-stat--right-edge ()
-  (+ (length org-stat--margin) org-stat--width))
+  (+ (length org-stat-margin) org-stat-content-width))
 
 (defun org-stat--wrap-before (text &optional left)
-  (let ((indent (or left (length org-stat--margin))))
+  (let ((indent (or left (length org-stat-margin))))
     (when (> (current-column) indent)
       (insert (if (<= (+ (current-column) 2 (string-width text)) (org-stat--right-edge))
                   "  " "\n")))
     (indent-to indent)))
 
-(defun org-stat--section (tab &optional detail)
-  (pcase-let ((`(,_ ,icon ,label) (assq tab org-stat-tabs)))
-    (insert "\n" org-stat--margin (org-stat--styled (concat icon "  " label) 'org-stat-heading)
-            "    " (or detail "") "\n\n")))
+(defun org-stat--insert-beside (separator text)
+  "Insert TEXT after SEPARATOR, or on a new line when both do not fit."
+  (insert (if (<= (+ (current-column) (string-width separator) (string-width text))
+                  (org-stat--right-edge))
+              separator
+            (concat "\n" org-stat-margin))
+          text))
+
+(defun org-stat-insert-heading (widget &optional detail)
+  "Insert the icon and title of WIDGET, followed by DETAIL text."
+  (let ((properties (alist-get widget org-stat--widgets)))
+    (insert "\n" org-stat-margin
+            (org-stat--styled (concat (plist-get properties :icon) "  " (plist-get properties :title))
+                              'org-stat-heading))
+    (when detail (org-stat--insert-beside "    " detail))
+    (insert "\n\n")))
+
+(defun org-stat--tab-widgets (&optional tab)
+  "Return the widget names of TAB, defaulting to the selected tab."
+  (plist-get (nth (1- (or tab org-stat--tab)) org-stat-tabs) :widgets))
 
 (defun org-stat--day-button (button)
-  (org-stat--show (org-stat--period 'day (button-get button 'day))
-                  (if (eq org-stat--tab 'heatmap) 'timeline org-stat--tab)))
+  "Open the day of BUTTON, moving to a tab with a timeline if this one lacks it."
+  (let ((timeline (cl-position-if (lambda (tab) (memq 'timeline (plist-get tab :widgets)))
+                                  org-stat-tabs)))
+    (org-stat--show (org-stat--period 'day (button-get button 'day))
+                    (if (or (not timeline) (memq 'timeline (org-stat--tab-widgets)))
+                        org-stat--tab
+                      (1+ timeline)))))
 
 (defun org-stat--day-link (day text face)
-  (let ((date (org-stat--day-date day)))
+  (let ((date (org-stat-day-date day)))
     (insert-text-button text 'face face 'day date 'action #'org-stat--day-button
                         'help-echo (concat (org-stat--date date) "  "
-                                           (org-stat--duration (org-stat--day-minutes day))))))
+                                           (org-stat--duration (org-stat-day-minutes day))))))
 
 (defun org-stat--palette ()
   "Interpolate theme colors, retaining distinct glyphs on monochrome displays."
@@ -391,7 +433,7 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
 (defun org-stat--cell (days index scale width)
   (if (or (< index 0) (>= index (length days))) (insert (make-string width ?\s))
     (let* ((day (aref days index))
-           (minutes (org-stat--day-minutes day))
+           (minutes (org-stat-day-minutes day))
            (glyph (cdr (cl-find-if (lambda (level) (<= (car level) minutes)) scale :from-end t)))
            (face (get-text-property 0 'face glyph)))
       (if (or (zerop minutes) (< width 7))
@@ -407,15 +449,15 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
 
 (defun org-stat--calendar (days offset scale)
   (let* ((label-width (max (string-width "Week of") (org-stat--label-width days)))
-         (available (- org-stat--width label-width 1))
+         (available (- org-stat-content-width label-width 1))
          (width (max 3 (min (or org-stat-heatmap-columns available) (/ available 7)))))
-    (insert org-stat--margin (org-stat--muted (string-pad "Week of" label-width)) " ")
+    (insert org-stat-margin (org-stat--muted (string-pad "Week of" label-width)) " ")
     (dotimes (i 7)
       (insert (org-stat--styled (org-stat--center (org-stat--weekday i) width) 'org-stat-label)))
     (cl-loop for index from (- offset) below (length days) by 7
-             for date = (+ (org-stat--day-date (aref days 0)) index)
+             for date = (+ (org-stat-day-date (aref days 0)) index)
              for label = (string-pad (org-stat--row-date date) label-width)
-             do (insert "\n" org-stat--margin (org-stat--styled label 'org-stat-heading) " ")
+             do (insert "\n" org-stat-margin (org-stat--styled label 'org-stat-heading) " ")
              (dotimes (i 7) (org-stat--cell days (+ index i) scale width)))
     (insert "\n")))
 
@@ -442,29 +484,32 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   (insert "\n"))
 
 (defun org-stat--contributions (days offset scale)
-  (let* ((start (org-stat--day-date (aref days 0)))
+  (let* ((start (org-stat-day-date (aref days 0)))
          (end (+ start (length days)))
-         (left (+ (length org-stat--margin) 2 (seq-max (mapcar #'string-width calendar-day-abbrev-array))))
+         (left (+ (length org-stat-margin) 2 (seq-max (mapcar #'string-width calendar-day-abbrev-array))))
          (width (max 1 (min org-stat-weeks-per-row (- (org-stat--right-edge) left)))))
     (cl-loop for first from (- offset) below (length days) by (* 7 width)
              for count = (min width (ceiling (- (length days) first) 7))
              for layout = (org-stat--week-layout (+ start first) end count left)
              do (org-stat--months layout)
              (dotimes (i 7)
-               (insert org-stat--margin (org-stat--styled (org-stat--weekday i) 'org-stat-label))
+               (insert org-stat-margin (org-stat--styled (org-stat--weekday i) 'org-stat-label))
                (cl-loop for (column) in layout for index from (+ first i) by 7
                         do (indent-to column) (org-stat--cell days index scale 1))
                (insert "\n")))))
 
-(defun org-stat--heatmap (days)
-  (let* ((scale (org-stat--heat-scale))
-         (start (org-stat--day-date (aref days 0)))
-         (offset (- start (org-stat--monday start))))
-    (org-stat--section 'heatmap (concat (org-stat--muted "less  ")
-                                        (mapconcat #'cdr scale " ") (org-stat--muted "  more")))
-    (if (> (length days) org-stat-compact-after)
-        (org-stat--contributions days offset scale)
-      (org-stat--calendar days offset scale))))
+(defun org-stat--heatmap (report)
+  "Insert the heatmap of REPORT, unless it covers one day beside other widgets."
+  (let ((days (org-stat-report-days report)))
+    (when (or (> (length days) 1) (null (cdr (org-stat--tab-widgets))))
+      (let* ((scale (org-stat--heat-scale))
+             (start (org-stat-day-date (aref days 0)))
+             (offset (- start (org-stat--monday start))))
+        (org-stat-insert-heading 'heatmap (concat (org-stat--muted "less  ") (mapconcat #'cdr scale " ")
+                                                  (org-stat--muted "  more")))
+        (if (> (length days) org-stat-compact-after)
+            (org-stat--contributions days offset scale)
+          (org-stat--calendar days offset scale))))))
 
 (defun org-stat--time (minute midnight)
   (if (= minute midnight) "24:00" (format-time-string "%R" (* 60 minute))))
@@ -481,9 +526,9 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
 
 (defun org-stat--line (day width)
   "Draw DAY on a local wall-clock axis, keeping even short clocks visible."
-  (let ((end (org-stat--midnight (1+ (org-stat--day-date day))))
+  (let ((end (org-stat--midnight (1+ (org-stat-day-date day))))
         (line (make-vector width (org-stat--muted (cadr org-stat-timeline-glyphs)))))
-    (dolist (span (org-stat--day-spans day))
+    (dolist (span (org-stat-day-spans day))
       (let ((left (/ (* width (org-stat--wall-minute (car span) end)) (* 24 60)))
             (right (ceiling (* width (org-stat--wall-minute (cdr span) end)) (* 24 60)))
             (glyph (propertize (car org-stat-timeline-glyphs) 'face 'org-stat-active
@@ -492,16 +537,16 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
     (mapconcat #'identity line "")))
 
 (defun org-stat--axis (width label-width)
-  (indent-to (+ (length org-stat--margin) label-width 3))
+  (indent-to (+ (length org-stat-margin) label-width 3))
   (dotimes (i 4)
     (let ((size (- (/ (* (1+ i) width) 4) (/ (* i width) 4))))
       (insert (org-stat--styled (string-pad (format "%02d" (* i 6)) size) 'org-stat-label))))
   (insert (org-stat--styled "24" 'org-stat-label) "\n"))
 
 (defun org-stat--timeline-row (day width label-width)
-  (let ((minutes (org-stat--day-minutes day))
-        (label (org-stat--row-date (org-stat--day-date day))))
-    (insert org-stat--margin)
+  (let ((minutes (org-stat-day-minutes day))
+        (label (org-stat--row-date (org-stat-day-date day))))
+    (insert org-stat-margin)
     (org-stat--day-link day (string-pad label label-width) 'org-stat-heading)
     (insert "  " (org-stat--muted "│") (org-stat--line day width) (org-stat--muted "│"))
     (when (> minutes 0)
@@ -509,31 +554,38 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
     (insert "\n")))
 
 (defun org-stat--sessions (day)
-  (let ((end (org-stat--midnight (1+ (org-stat--day-date day))))
+  (let ((end (org-stat--midnight (1+ (org-stat-day-date day))))
         (gap (org-stat--muted (concat "  " (cadr org-stat-timeline-glyphs) "  "))))
-    (insert "\n" org-stat--margin)
-    (dolist (span (org-stat--day-spans day))
+    (insert "\n" org-stat-margin)
+    (dolist (span (org-stat-day-spans day))
       (let ((label (org-stat--span-label span end)))
-        (when (> (current-column) (length org-stat--margin))
+        (when (> (current-column) (length org-stat-margin))
           (insert (if (< (+ (current-column) (string-width gap) (string-width label))
-                         (org-stat--right-edge)) gap (concat "\n" org-stat--margin))))
+                         (org-stat--right-edge)) gap (concat "\n" org-stat-margin))))
         (insert (org-stat--styled label 'org-stat-active))))
     (insert "\n")))
 
-(defun org-stat--timeline (days)
+(defun org-stat--timeline (report)
+  "Insert one timeline row per day of REPORT, hiding long idle periods."
+  (let ((days (org-stat-report-days report)))
+    (when (or (<= (length days) 7) (> (org-stat-report-total report) 0) org-stat-show-idle-days)
+      (org-stat--timeline-rows days))))
+
+(defun org-stat--timeline-rows (days)
+  "Insert the timeline heading, axis and a row for each of DAYS."
   (unless (cl-every (lambda (glyph) (= (string-width glyph) 1)) org-stat-timeline-glyphs)
     (user-error "Timeline glyphs must each occupy one column"))
   (let* ((label-width (org-stat--label-width days))
-         (available (- org-stat--width label-width 11))
+         (available (- org-stat-content-width label-width 11))
          (width (max 12 (min (or org-stat-timeline-width available) available))))
-    (org-stat--section 'timeline
+    (org-stat-insert-heading 'timeline
                        (concat (org-stat--styled (concat (car org-stat-timeline-glyphs) " active") 'org-stat-active)
                                (org-stat--muted (concat "   " (cadr org-stat-timeline-glyphs) " gap"))))
     (org-stat--axis width label-width)
     (cl-loop for day across days
-             when (or org-stat-show-idle-days (<= (length days) 7) (org-stat--day-spans day))
+             when (or org-stat-show-idle-days (<= (length days) 7) (org-stat-day-spans day))
              do (org-stat--timeline-row day width label-width))
-    (when (and (= (length days) 1) (org-stat--day-spans (aref days 0)))
+    (when (and (= (length days) 1) (org-stat-day-spans (aref days 0)))
       (org-stat--sessions (aref days 0)))))
 
 (defun org-stat--visit (button)
@@ -569,7 +621,7 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
                         'help-echo (if active "Clear tag filter" "Filter dashboard by tag"))))
 
 (defun org-stat--duration-column (minutes)
-  (insert org-stat--margin
+  (insert org-stat-margin
           (org-stat--styled (format "%6s" (org-stat--duration minutes)) 'org-stat-duration)
           (org-stat--muted "  │  ")))
 
@@ -584,8 +636,14 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
     (insert (org-stat--progress minutes total width 'org-stat-active)
             (org-stat--styled share 'org-stat-label) "\n")))
 
-(defun org-stat--tags (totals total)
-  (org-stat--section 'tags (org-stat--muted "Shared time counts once per tag"))
+(defun org-stat--tags (report)
+  "Insert time per tag of REPORT with its share of the total."
+  (when (org-stat-report-tasks report)
+    (org-stat--tag-rows (org-stat-report-tags report) (org-stat-report-total report))))
+
+(defun org-stat--tag-rows (totals total)
+  "Insert the tags heading and a bar for each tag of TOTALS out of TOTAL."
+  (org-stat-insert-heading 'tags (org-stat--muted "Shared time counts once per tag"))
   (let ((longest (cl-loop for (tag . _) in totals maximize (string-width tag))))
     (pcase-dolist (`(,tag . ,minutes) totals)
       (org-stat--duration-column minutes)
@@ -595,36 +653,39 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
         (org-stat--tag-bar minutes total)))))
 
 (defun org-stat--task-row (task)
-  (org-stat--duration-column (org-stat--task-minutes task))
+  (org-stat--duration-column (org-stat-task-minutes task))
   (let* ((left (current-column))
          (end (org-stat--right-edge))
-         (file (truncate-string-to-width (org-stat--task-file task) (max 2 (- end left 5)) nil nil "…"))
+         (file (truncate-string-to-width (org-stat-task-file task) (max 2 (- end left 5)) nil nil "…"))
          (right (- end (string-width file) 2))
-         (title (replace-regexp-in-string "[\t\n]+" " " (org-stat--task-title task)))
-         (tags (org-stat--task-tags task))
+         (title (replace-regexp-in-string "[\t\n]+" " " (org-stat-task-title task)))
+         (tags (org-stat-task-tags task))
          (tag-width (cl-loop for tag in tags sum (+ 2 (string-width tag))))
          (inline (<= (+ left (string-width title) tag-width 1) right)))
     (insert-text-button (truncate-string-to-width title (max 2 (- right left)) nil nil "…")
                         'face 'org-stat-task 'help-echo title
-                        'task (org-stat--task-marker task) 'action #'org-stat--visit)
+                        'task (org-stat-task-marker task) 'action #'org-stat--visit)
     (when inline
       (dolist (tag tags) (insert " ") (org-stat--tag-link tag)))
     (indent-to (- end (string-width file)) 1)
-    (insert (propertize file 'face 'org-stat-muted 'help-echo (org-stat--task-file task)) "\n")
+    (insert (propertize file 'face 'org-stat-muted 'help-echo (org-stat-task-file task)) "\n")
     (when (and tags (not inline))
       (dolist (tag tags)
         (org-stat--wrap-before (concat "#" tag) left)
         (org-stat--tag-link tag))
       (insert "\n"))))
 
-(defun org-stat--tasks (rows total)
-  (org-stat--section 'tasks (org-stat--muted (number-to-string (length rows))))
-  (let ((overlap (- (cl-loop for row in rows sum (org-stat--task-minutes row)) total)))
-    (when (> overlap 0)
-      (insert org-stat--margin
-              (org-stat--muted (format "Overlap counted once in total: %s\n\n"
-                                       (org-stat--duration overlap))))))
-  (dolist (row rows) (org-stat--task-row row)))
+(defun org-stat--tasks (report)
+  "Insert the clocked tasks of REPORT, longest first."
+  (when-let* ((rows (org-stat-report-tasks report)))
+    (org-stat-insert-heading 'tasks (org-stat--muted (number-to-string (length rows))))
+    (let ((overlap (- (cl-loop for row in rows sum (org-stat-task-minutes row))
+                      (org-stat-report-total report))))
+      (when (> overlap 0)
+        (insert org-stat-margin
+                (org-stat--muted (format "Overlap counted once in total: %s\n\n"
+                                         (org-stat--duration overlap))))))
+    (dolist (row rows) (org-stat--task-row row))))
 
 (defvar org-pomodoro-state)
 (declare-function org-pomodoro-remaining-seconds "ext:org-pomodoro")
@@ -677,113 +738,148 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
                     lines ""))
     ""))
 
-(defun org-stat--stop-clock-timer ()
-  (when org-stat--clock-timer
-    (cancel-timer org-stat--clock-timer)
-    (setq org-stat--clock-timer nil)))
+(defun org-stat--live-clock (_report)
+  "Insert the running Pomodoro or Org clock, centered in the window."
+  (insert (org-stat--clock-text)))
+
+(defun org-stat--stop-timer ()
+  "Stop redrawing dynamic widgets."
+  (when org-stat--timer
+    (cancel-timer org-stat--timer)
+    (setq org-stat--timer nil)))
+
+(defun org-stat--insert-widget (name)
+  "Insert widget NAME, showing an error line instead if it fails."
+  (condition-case-unless-debug err
+      (funcall (or (plist-get (alist-get name org-stat--widgets) :render)
+                   (user-error "Unknown widget %s" name))
+               org-stat--report)
+    (error (insert "\n" org-stat-margin
+                   (org-stat--styled (format "%s: %s" name (error-message-string err)) 'error)
+                   "\n"))))
+
+(defun org-stat--redraw (name start end)
+  "Replace widget NAME between START and END, keeping point; return the new end."
+  (let ((offset (and (<= start (point) end) (- (point) start))))
+    (save-excursion
+      (goto-char start)
+      (delete-region start end)
+      (org-stat--insert-widget name)
+      (setq end (point)))
+    (when offset (goto-char (min (+ start offset) end)))
+    end))
 
 (defun org-stat--tick (buffer)
+  "Redraw the dynamic widgets of BUFFER while it is visible."
   (with-current-buffer buffer
-    (if (not (get-buffer-window buffer 'visible)) (org-stat--stop-clock-timer)
-      (pcase-let ((`(,start . ,end) org-stat--clock-region)
-                  (text (org-stat--clock-text))
-                  (inhibit-read-only t))
-        (unless (equal text (buffer-substring-no-properties start end))
-          (let ((offset (and (<= start (point) end) (- (point) start))))
-            (save-excursion
-              (goto-char start)
-              (delete-region start end)
-              (insert text)
-              (setcdr org-stat--clock-region (point)))
-            (when offset (goto-char (+ start (min offset (length text)))))))))))
+    (if (not (get-buffer-window buffer 'visible)) (org-stat--stop-timer)
+      (let ((org-stat-content-width (car org-stat--layout))
+            (org-stat-margin (cdr org-stat--layout))
+            (inhibit-read-only t))
+        (let ((shift 0))
+          ;; Later widgets move by the change in length of the ones redrawn before them.
+          (dolist (live org-stat--live)
+            (pcase-let* ((`(,name ,start . ,end) live)
+                         (from (+ start shift))
+                         (to (org-stat--redraw name from (+ end shift))))
+              (setq shift (+ shift (- to from) (- start end)))
+              (setcdr live (cons from to)))))))))
 
-(defun org-stat--sync-clock (&optional _window)
-  (if (and org-stat--clock-region (get-buffer-window (current-buffer) 'visible))
-      (unless org-stat--clock-timer
-        (setq org-stat--clock-timer (run-at-time 1 1 #'org-stat--tick (current-buffer))))
-    (org-stat--stop-clock-timer)))
+(defun org-stat--sync-timer (&optional _window)
+  "Run the redraw timer only while dynamic widgets are visible."
+  (if (and org-stat--live (get-buffer-window (current-buffer) 'visible))
+      (unless org-stat--timer
+        (setq org-stat--timer (run-at-time 1 1 #'org-stat--tick (current-buffer))))
+    (org-stat--stop-timer)))
 
 (defun org-stat--switch-tab (tab)
+  "Select TAB, a position in `org-stat-tabs', and redraw."
   (setq org-stat--tab tab)
   (org-stat--render))
 
 (defun org-stat-select-tab (number)
   "Switch to tab NUMBER without rescanning agenda files."
-  (interactive (list (if (and (integerp last-command-event) (<= ?1 last-command-event ?5))
+  (interactive (list (if (and (integerp last-command-event) (<= ?1 last-command-event ?9))
                          (- last-command-event ?0)
                        (read-number "Tab number: "))))
   (unless (and (integerp number) (<= 1 number (length org-stat-tabs)))
     (user-error "Unknown tab: %s" number))
-  (org-stat--switch-tab (car (nth (1- number) org-stat-tabs))))
+  (org-stat--switch-tab number))
 
 (defun org-stat--tab-button (button)
+  "Select the tab of BUTTON."
   (org-stat--switch-tab (button-get button 'tab)))
 
 (defun org-stat--tabs ()
+  "Insert the numbered tab bar."
   (insert "\n")
-  (cl-loop for (tab icon label) in org-stat-tabs for i from 1
-           for text = (format " %d %s %s " i icon label)
+  (cl-loop for tab in org-stat-tabs for i from 1
+           for text = (format " %d %s %s " i (plist-get tab :icon) (plist-get tab :name))
            do (org-stat--wrap-before text)
-           (insert-text-button text 'tab tab 'action #'org-stat--tab-button
-                               'face (if (eq tab org-stat--tab) 'org-stat-selected 'org-stat-tab)))
+           (insert-text-button text 'tab i 'action #'org-stat--tab-button
+                               'face (if (eql i org-stat--tab) 'org-stat-selected 'org-stat-tab)))
   (insert "\n\n"))
 
 (defun org-stat--insert-hints ()
+  "Insert the keyboard hints, wrapped to the dashboard width."
   (dolist (hint (if org-stat--back (append org-stat--hints '("b back")) org-stat--hints))
     (org-stat--wrap-before hint)
     (insert (org-stat--muted hint)))
   (insert "\n"))
 
 (defun org-stat--header (total)
+  "Insert the period, its TOTAL minutes, the tag filter and hints."
   (pcase-let ((`(,unit ,start ,end) org-stat--view))
-    (insert org-stat--margin (org-stat--styled (capitalize (symbol-name unit)) 'org-stat-heading)
+    (insert org-stat-margin (org-stat--styled (capitalize (symbol-name unit)) 'org-stat-heading)
             "   " (org-stat--date start))
     (when (> (- end start) 1) (insert (org-stat--muted "  →  ") (org-stat--date (1- end))))
-    (insert (org-stat--muted "   │   ")
-            (org-stat--styled (concat "Total " (org-stat--duration total)) 'org-stat-duration) "\n")
+    (org-stat--insert-beside (org-stat--muted "   │   ")
+                             (org-stat--styled (concat "Total " (org-stat--duration total))
+                                               'org-stat-duration))
+    (insert "\n")
     (when org-stat--filter
-      (insert org-stat--margin)
+      (insert org-stat-margin)
       (org-stat--tag-link org-stat--filter)
       (insert (org-stat--muted "  ×  x / RET to clear\n")))
     (when org-stat-show-hints (org-stat--insert-hints))))
 
 (defun org-stat--resize (window)
+  "Redraw for the new width of WINDOW, staying on the same line."
   (when (and org-stat--report (/= org-stat--window-width (window-body-width window)))
     (let ((line (line-number-at-pos)))
       (org-stat--render window)
       (forward-line (1- line)))))
 
+(defun org-stat--insert-widgets ()
+  "Insert the widgets of the selected tab, tracking dynamic ones."
+  (setq org-stat--live nil)
+  (dolist (name (org-stat--tab-widgets))
+    (let ((start (point)))
+      (org-stat--insert-widget name)
+      (when (plist-get (alist-get name org-stat--widgets) :dynamic)
+        (push (cons name (cons start (point))) org-stat--live))))
+  (setq org-stat--live (nreverse org-stat--live)))
+
 (defun org-stat--render (&optional window)
+  "Redraw the dashboard to fit WINDOW."
   (setq org-stat--window-width (window-body-width window))
   (let* ((space (max 0 (- org-stat--window-width (string-width (string-join org-stat--hints "  ")))))
          (available (- org-stat--window-width (min space (* 2 org-stat-padding))))
-         (org-stat--width (min available (or org-stat-width available)))
-         (org-stat--margin (make-string (/ (- org-stat--window-width org-stat--width) 2) ?\s))
-         (days (org-stat--report-days org-stat--report))
-         (rows (org-stat--report-tasks org-stat--report))
-         (total (org-stat--report-total org-stat--report))
+         (org-stat-content-width (min available (or org-stat-width available)))
+         (org-stat-margin (make-string (/ (- org-stat--window-width org-stat-content-width) 2) ?\s))
+         (total (org-stat-report-total org-stat--report))
          (inhibit-read-only t))
+    (setq org-stat--layout (cons org-stat-content-width org-stat-margin))
     (erase-buffer)
     (org-stat--tabs)
     (org-stat--header total)
-    (setq org-stat--clock-region
-          (when (and (eq org-stat--tab 'timeline) org-stat-clock-width)
-            (let ((start (point)))
-              (insert (org-stat--clock-text))
-              (cons start (point)))))
-    (org-stat--sync-clock)
-    (when (zerop total) (insert "\n" org-stat--margin (org-stat--muted "No clocks in this period.\n")))
-    (dolist (tab (if (eq org-stat--tab 'all) (mapcar #'car org-stat-tabs) (list org-stat--tab)))
-      (pcase tab
-        ('heatmap (when (or (> (length days) 1) (eq org-stat--tab 'heatmap))
-                    (org-stat--heatmap days)))
-        ('timeline (when (or (<= (length days) 7) (> total 0) org-stat-show-idle-days)
-                     (org-stat--timeline days)))
-        ('tasks (when rows (org-stat--tasks rows total)))
-        ('tags (when rows (org-stat--tags (org-stat--report-tags org-stat--report) total)))))
+    (when (zerop total) (insert "\n" org-stat-margin (org-stat--muted "No clocks in this period.\n")))
+    (org-stat--insert-widgets)
+    (org-stat--sync-timer)
     (goto-char (point-min))))
 
 (defun org-stat--show (view &optional tab)
+  "Scan the agenda for VIEW and display it on TAB, by default the current one."
   (setq org-stat--all-tasks (org-stat--read-tasks (nth 1 view) (nth 2 view)))
   (unless (and (eq (car view) 'day) (eq (car org-stat--view) 'day))
     (setq org-stat--back (and (eq (car view) 'day) org-stat--view
@@ -793,6 +889,7 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   (org-stat--switch-tab (or tab org-stat--tab)))
 
 (defun org-stat--select (unit)
+  "Show the period UNIT, a relative shift, a refresh or the previous view."
   (org-stat--show
    (pcase unit
      ('day (org-stat--period 'day (org-time-string-to-absolute (org-read-date))))
@@ -810,20 +907,30 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   (interactive)
   (let ((windows org-stat--windows))
     (setq org-stat--windows nil)
-    (org-stat--stop-clock-timer)
+    (org-stat--stop-timer)
     (quit-window)
     (when (and windows (eq (selected-frame) (window-configuration-frame windows)))
       (set-window-configuration windows))))
 
+(org-stat-define-widget 'clock
+  :title "Clock" :icon "◉" :render #'org-stat--live-clock :dynamic t)
+(org-stat-define-widget 'heatmap
+  :title "Heatmap" :icon "▦" :render #'org-stat--heatmap)
+(org-stat-define-widget 'timeline
+  :title "Timeline" :icon "◷" :render #'org-stat--timeline)
+(org-stat-define-widget 'tasks
+  :title "Tasks" :icon "◆" :render #'org-stat--tasks)
+(org-stat-define-widget 'tags
+  :title "Tags" :icon "#" :render #'org-stat--tags)
+
 (defvar-keymap org-stat-mode-map
   :parent special-mode-map
-  "TAB" #'forward-button "<backtab>" #'backward-button)
+  "TAB" #'forward-button "<backtab>" #'backward-button
+  "f" #'org-stat-filter-tag
+  "x" #'org-stat-clear-tag
+  "q" #'org-stat-quit)
 
-(keymap-set org-stat-mode-map "f" #'org-stat-filter-tag)
-(keymap-set org-stat-mode-map "x" #'org-stat-clear-tag)
-(keymap-set org-stat-mode-map "q" #'org-stat-quit)
-
-(dotimes (i 5)
+(dotimes (i 9)
   (keymap-set org-stat-mode-map (number-to-string (1+ i)) #'org-stat-select-tab))
 
 (pcase-dolist (`(,key ,unit) '(("d" day) ("w" week) ("m" month) ("y" year) ("r" range)
@@ -832,14 +939,10 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
 
 (define-derived-mode org-stat-mode special-mode "Org Stat"
   "Browse clocked time across agenda files."
-  (unless (assq 'tags org-stat-tabs)
-    (setq-local org-stat-tabs (append org-stat-tabs (list org-stat--tags-tab))))
-  (unless (equal (sort (mapcar #'car org-stat-tabs) #'string-lessp) '(all heatmap tags tasks timeline))
-    (user-error "Include all, heatmap, timeline, tasks and tags exactly once in org-stat-tabs"))
-  (setq org-stat--tab org-stat-default-tab)
-  (add-hook 'kill-buffer-hook #'org-stat--stop-clock-timer nil t)
-  (add-hook 'change-major-mode-hook #'org-stat--stop-clock-timer nil t)
-  (add-hook 'window-buffer-change-functions #'org-stat--sync-clock nil t)
+  (setq org-stat--tab (if (<= 1 org-stat-default-tab (length org-stat-tabs)) org-stat-default-tab 1))
+  (add-hook 'kill-buffer-hook #'org-stat--stop-timer nil t)
+  (add-hook 'change-major-mode-hook #'org-stat--stop-timer nil t)
+  (add-hook 'window-buffer-change-functions #'org-stat--sync-timer nil t)
   (add-hook 'window-size-change-functions #'org-stat--resize nil t)
   (setq-local indent-tabs-mode nil)
   (setq-local truncate-lines t))
@@ -849,14 +952,11 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   "Open the clock dashboard for `org-stat-default-period'."
   (interactive)
   (let ((windows (if (derived-mode-p 'org-stat-mode) org-stat--windows
-                   (current-window-configuration)))
-        (unit org-stat-default-period) (today (org-stat--today)))
+                   (current-window-configuration))))
     (pop-to-buffer "*Org Stat*" '(display-buffer-full-frame))
     (org-stat-mode)
     (setq org-stat--windows windows)
-    (org-stat--show
-     (if (integerp unit) (org-stat--period unit (1- today))
-       (org-stat--shift (org-stat--period unit today) -1)))))
+    (org-stat--show (org-stat--period org-stat-default-period (org-stat--today)))))
 
 (provide 'org-stat)
 ;;; org-stat.el ends here
