@@ -1,0 +1,32 @@
+# melpazoid <https://github.com/riscy/melpazoid> build checks, plus the ERT suite.
+
+name: melpazoid
+on: [push, pull_request]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with: { python-version: "3.12" }
+    - name: Install
+      run: |
+        python -m pip install --upgrade pip
+        sudo apt-get update
+        sudo apt-get install -y emacs-nox
+        emacs --version
+        git clone https://github.com/riscy/melpazoid.git ~/melpazoid
+        pip install ~/melpazoid
+    - name: Test
+      run: emacs -Q --batch -L . -l test/org-stat-test.el -f ert-run-tests-batch-and-exit
+    - name: Run
+      env:
+        LOCAL_REPO: ${{ github.workspace }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # RECIPE is your recipe as written for MELPA:
+        RECIPE: (org-stat :repo "artawower/org-stat.el" :fetcher github)
+        # set this to false (or remove it) if the package isn't on MELPA:
+        EXIST_OK: false
+      run: echo $GITHUB_REF && make -C ~/melpazoid

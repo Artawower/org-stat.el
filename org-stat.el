@@ -1,4 +1,32 @@
-;; -*- lexical-binding: t; -*-
+;;; org-stat.el --- Dashboards of clocked time across Org agenda files  -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Artur Yaroshenko
+
+;; Author: Artur Yaroshenko <artawower@protonmail.com>
+;; URL: https://github.com/artawower/org-stat.el
+;; Package-Requires: ((emacs "29.1") (org "9.6"))
+;; Version: 0.1.0
+;; Keywords: calendar, outlines
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+;;; Commentary:
+;; Browse clocked time from Org CLOCK entries as an ASCII dashboard: a
+;; contribution heatmap, a per-day timeline of active periods and gaps, and
+;; totals per task and tag for a day, week, month, year or custom range.
+
+;;; Code:
 
 (require 'button)
 (require 'cl-lib)
@@ -791,19 +819,16 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   :parent special-mode-map
   "TAB" #'forward-button "<backtab>" #'backward-button)
 
-(dolist (key '("f" "у")) (keymap-set org-stat-mode-map key #'org-stat-filter-tag))
-(dolist (key '("x" "ч")) (keymap-set org-stat-mode-map key #'org-stat-clear-tag))
-(dolist (key '("q" "й")) (keymap-set org-stat-mode-map key #'org-stat-quit))
+(keymap-set org-stat-mode-map "f" #'org-stat-filter-tag)
+(keymap-set org-stat-mode-map "x" #'org-stat-clear-tag)
+(keymap-set org-stat-mode-map "q" #'org-stat-quit)
 
 (dotimes (i 5)
   (keymap-set org-stat-mode-map (number-to-string (1+ i)) #'org-stat-select-tab))
 
-(dolist (binding '(("d" "п" day) ("w" "ц" week) ("m" "ь" month) ("y" "щ" year)
-                   ("r" "ы" range) ("[" "х" -1) ("]" "ъ" 1) ("g" "е" refresh) ("b" "и" back)))
-  (let* ((unit (nth 2 binding))
-         (command (lambda () (interactive) (org-stat--select unit))))
-    (keymap-set org-stat-mode-map (car binding) command)
-    (keymap-set org-stat-mode-map (cadr binding) command)))
+(pcase-dolist (`(,key ,unit) '(("d" day) ("w" week) ("m" month) ("y" year) ("r" range)
+                                ("[" -1) ("]" 1) ("g" refresh) ("b" back)))
+  (keymap-set org-stat-mode-map key (lambda () (interactive) (org-stat--select unit))))
 
 (define-derived-mode org-stat-mode special-mode "Org Stat"
   "Browse clocked time across agenda files."
@@ -819,6 +844,7 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   (setq-local indent-tabs-mode nil)
   (setq-local truncate-lines t))
 
+;;;###autoload
 (defun org-stat ()
   "Open the clock dashboard for `org-stat-default-period'."
   (interactive)
@@ -833,3 +859,4 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
        (org-stat--shift (org-stat--period unit today) -1)))))
 
 (provide 'org-stat)
+;;; org-stat.el ends here

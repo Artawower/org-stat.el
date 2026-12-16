@@ -1,0 +1,30 @@
+#+TITLE: org-stat.el
+#+html: <a href="https://github.com/artawower/org-stat.el/actions/workflows/melpazoid.yml"><img src="https://github.com/artawower/org-stat.el/actions/workflows/melpazoid.yml/badge.svg" alt="ci" /></a>
+
+Dashboards of clocked time from Org =CLOCK= entries: an ASCII contribution
+heatmap, a per-day timeline of active periods and gaps, and totals per task
+and tag for a day, week, month, year or custom range.
+
+* Install
+*** Straight
+#+BEGIN_SRC emacs-lisp
+(use-package org-stat
+  :straight (:host github :repo "artawower/org-stat.el")
+  :bind (("C-c s" . org-stat)))
+#+END_SRC
+
+* Usage
+=M-x org-stat= opens today's dashboard.
+
+| Key       | Action                       |
+|-----------+------------------------------|
+| =d w m y= | Day, week, month, year       |
+| =r=       | Custom range                 |
+| =[ ]=     | Previous / next period       |
+| =1…5=     | Switch tab                   |
+| =f x=     | Filter by tag / clear filter |
+| =g=       | Rescan agenda files          |
+| =b=       | Back from a day view         |
+| =q=       | Quit                         |
+
+Only =org-agenda-files= are scanned; set =org-stat-directory= to narrow them.
