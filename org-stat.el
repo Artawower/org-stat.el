@@ -143,18 +143,25 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
 (defface org-stat-tag '((t :inherit font-lock-keyword-face))
   "Clickable Org tags.")
 
-(defconst org-stat--untagged "[untagged]")
+(defconst org-stat--untagged "[untagged]"
+  "Category of tasks without tags.")
 (defconst org-stat--hints '("d day" "w week" "m month" "y year" "r range" "[ ] move"
-                           "f tag" "g refresh" "q quit"))
+                           "f tag" "g refresh" "q quit")
+  "Keyboard hints shown under the tabs.")
 (defvar-local org-stat--live nil
   "Dynamic widgets on screen in buffer order, as (NAME START . END).")
-(defvar-local org-stat--timer nil)
+(defvar-local org-stat--timer nil
+  "Timer that redraws dynamic widgets.")
 (defvar-local org-stat--layout nil
   "Last `org-stat-content-width' and `org-stat-margin', for redraws.")
-(defvar-local org-stat--windows nil)
-(defvar-local org-stat--filter nil)
-(defvar-local org-stat--all-tasks nil)
-(defvar-local org-stat--window-width nil)
+(defvar-local org-stat--windows nil
+  "Window configuration to restore on quit.")
+(defvar-local org-stat--filter nil
+  "Tag that limits the report, or nil.")
+(defvar-local org-stat--all-tasks nil
+  "Tasks of the current view before the tag filter.")
+(defvar-local org-stat--window-width nil
+  "Window width of the last render.")
 (defvar org-stat-margin ""
   "Indentation that centers widgets in the window.")
 (defvar org-stat-content-width nil
@@ -178,15 +185,21 @@ Render functions indent lines by `org-stat-margin', stay within
 (cl-defstruct org-stat-task marker minutes title file tags spans)
 (cl-defstruct org-stat-report days tasks total tags)
 
-(defvar-local org-stat--tab nil)
-(defvar-local org-stat--report nil)
-(defvar-local org-stat--view nil)
-(defvar-local org-stat--back nil)
+(defvar-local org-stat--tab nil
+  "Position of the selected tab in `org-stat-tabs', from 1.")
+(defvar-local org-stat--report nil
+  "Report shown in the dashboard.")
+(defvar-local org-stat--view nil
+  "Shown period as (UNIT START END) with absolute days, END exclusive.")
+(defvar-local org-stat--back nil
+  "Tab and view to return to from a day, or nil.")
 
 (defun org-stat--today ()
+  "Return today as an absolute day number."
   (calendar-absolute-from-gregorian (calendar-current-date)))
 
 (defun org-stat--monday (day)
+  "Return the Monday on or before absolute DAY."
   (- day (mod (1- day) 7)))
 
 (defun org-stat--period (unit day)
@@ -204,10 +217,12 @@ Render functions indent lines by `org-stat-margin', stay within
        (org-stat--range (1+ (- day unit)) day)))))
 
 (defun org-stat--range (start last)
+  "Return a range view from START through LAST, both absolute days."
   (when (> start last) (user-error "End date precedes start date"))
   (list 'range start (1+ last)))
 
 (defun org-stat--shift (view direction)
+  "Move VIEW one period forward, or back when DIRECTION is negative."
   (pcase-let ((`(,unit ,start ,end) view))
     (if (eq unit 'range)
         (let ((delta (* direction (- end start))))
@@ -215,20 +230,25 @@ Render functions indent lines by `org-stat-margin', stay within
       (org-stat--period unit (if (< direction 0) (1- start) end)))))
 
 (defun org-stat--minutes (time)
+  "Convert TIME to whole minutes since the epoch."
   (floor (time-convert time 'integer) 60))
 
 (defun org-stat--midnight (day)
+  "Return local midnight starting absolute DAY, in epoch minutes."
   (pcase-let ((`(,month ,date ,year) (calendar-gregorian-from-absolute day)))
     (org-stat--minutes (encode-time 0 0 0 date month year))))
 
 (defun org-stat--date (day &optional format)
+  "Format absolute DAY with FORMAT or `org-stat-date-format'."
   (format-time-string (or format org-stat-date-format) (* 60 (org-stat--midnight day))))
 
 (defun org-stat--duration (minutes)
+  "Format MINUTES as H:MM."
   (format "%d:%02d" (/ minutes 60) (% minutes 60)))
 
 (defun org-stat--clock (start end now)
-  "Clip the CLOCK at point to [START, END), in epoch minutes."
+  "Clip the CLOCK at point to [START, END), in epoch minutes.
+A running clock ends at NOW."
   (let* ((element (org-element-at-point))
          (stamp (and (eq (org-element-type element) 'clock)
                      (org-element-property :value element))))
@@ -243,12 +263,15 @@ Render functions indent lines by `org-stat-margin', stay within
         (when (and b (< a (min b end))) (cons a (min b end)))))))
 
 (defun org-stat--heading-marker ()
+  "Return a marker at the heading owning point, or the file start."
   (save-excursion
     (if (org-before-first-heading-p) (goto-char (point-min))
       (org-back-to-heading t))
     (point-marker)))
 
 (defun org-stat--scan (tasks start end now)
+  "Add clocks of this buffer within START and END to TASKS.
+Open clocks of the running task end at NOW."
   (org-with-wide-buffer
    (goto-char (point-min))
    (while (re-search-forward org-clock-line-re nil t)
@@ -256,7 +279,7 @@ Render functions indent lines by `org-stat-margin', stay within
        (push span (gethash (org-stat--heading-marker) tasks))))))
 
 (defun org-stat--collect (start end)
-  "Group valid clock intervals by the marker of their owning heading."
+  "Group clocks between epoch minutes START and END by their heading marker."
   (let ((tasks (make-hash-table :test #'equal))
         (now (org-stat--minutes (current-time))))
     (dolist (file (org-agenda-files t))
@@ -275,10 +298,11 @@ Render functions indent lines by `org-stat-margin', stay within
     (nreverse merged)))
 
 (defun org-stat--total (spans)
+  "Sum the minutes of SPANS."
   (cl-loop for (a . b) in spans sum (- b a)))
 
 (defun org-stat--daily (start end spans)
-  "Split sorted, merged SPANS at local midnights."
+  "Split sorted, merged SPANS into days from absolute START to END."
   (let ((days (make-vector (- end start) nil))
         (from (org-stat--midnight start)))
     (dotimes (i (length days))
@@ -294,6 +318,7 @@ Render functions indent lines by `org-stat-margin', stay within
     days))
 
 (defun org-stat--task (marker spans)
+  "Build a task from the heading at MARKER with merged SPANS."
   (org-with-point-at marker
     (let ((heading (org-at-heading-p)))
       (make-org-stat-task
@@ -305,6 +330,7 @@ Render functions indent lines by `org-stat-margin', stay within
        :file (file-name-nondirectory buffer-file-name)))))
 
 (defun org-stat--read-tasks (start end)
+  "Return clocked tasks between absolute days START and END, longest first."
   (let (tasks)
     (maphash (lambda (marker clocks)
                (push (org-stat--task marker (org-stat--merge clocks)) tasks))
@@ -312,13 +338,15 @@ Render functions indent lines by `org-stat-margin', stay within
     (cl-sort tasks #'> :key #'org-stat-task-minutes)))
 
 (defun org-stat--categories (task)
+  "Return the tags of TASK, or the untagged placeholder."
   (or (org-stat-task-tags task) (list org-stat--untagged)))
 
 (defun org-stat--task-union (tasks)
+  "Return the merged clock spans of all TASKS."
   (org-stat--merge (mapcan (lambda (task) (copy-sequence (org-stat-task-spans task))) tasks)))
 
 (defun org-stat--tag-totals (tasks)
-  "Count intersecting clocks once per tag, even across different tasks."
+  "Total the time of TASKS per tag, counting shared clocks once."
   (let ((groups (make-hash-table :test #'equal)) totals)
     (dolist (task tasks)
       (dolist (tag (org-stat--categories task))
@@ -329,6 +357,7 @@ Render functions indent lines by `org-stat-margin', stay within
     (cl-sort totals #'> :key #'cdr)))
 
 (defun org-stat--summarize ()
+  "Build the report of the current view, applying the tag filter."
   (let* ((rows (if org-stat--filter
                    (seq-filter (lambda (task) (member org-stat--filter (org-stat--categories task)))
                                org-stat--all-tasks)
@@ -339,26 +368,33 @@ Render functions indent lines by `org-stat-margin', stay within
                            :days (org-stat--daily (nth 1 org-stat--view) (nth 2 org-stat--view) spans))))
 
 (defun org-stat--styled (text face)
+  "Return TEXT with FACE."
   (propertize text 'face face))
 
 (defun org-stat--muted (text)
+  "Return TEXT in the muted face."
   (org-stat--styled text 'org-stat-muted))
 
 (defun org-stat--center (text width)
+  "Pad TEXT on both sides to WIDTH columns."
   (let* ((padding (max 0 (- width (string-width text))))
          (left (/ padding 2)))
     (concat (make-string left ?\s) text (make-string (- padding left) ?\s))))
 
 (defun org-stat--row-date (date)
+  "Format absolute DATE for row labels."
   (org-stat--date date org-stat-row-date-format))
 
 (defun org-stat--label-width (days)
+  "Return the widest row label among DAYS."
   (cl-loop for day across days maximize (string-width (org-stat--row-date (org-stat-day-date day)))))
 
 (defun org-stat--right-edge ()
+  "Return the last column available to widgets."
   (+ (length org-stat-margin) org-stat-content-width))
 
 (defun org-stat--wrap-before (text &optional left)
+  "Make room for TEXT on this line, or wrap to column LEFT."
   (let ((indent (or left (length org-stat-margin))))
     (when (> (current-column) indent)
       (insert (if (<= (+ (current-column) 2 (string-width text)) (org-stat--right-edge))
@@ -396,6 +432,7 @@ Render functions indent lines by `org-stat-margin', stay within
                       (1+ timeline)))))
 
 (defun org-stat--day-link (day text face)
+  "Insert TEXT in FACE as a button that opens DAY."
   (let ((date (org-stat-day-date day)))
     (insert-text-button text 'face face 'day date 'action #'org-stat--day-button
                         'help-echo (concat (org-stat--date date) "  "
@@ -416,6 +453,7 @@ Render functions indent lines by `org-stat-margin', stay within
             '(org-stat-hot))))
 
 (defun org-stat--heat-scale ()
+  "Return heatmap thresholds paired with their styled glyphs."
   (unless (and (cdr org-stat-heatmap-scale)
                (cl-every (lambda (level) (= (string-width (cadr level)) 1)) org-stat-heatmap-scale)
                (equal (caar org-stat-heatmap-scale) 0)
@@ -425,12 +463,14 @@ Render functions indent lines by `org-stat-margin', stay within
              org-stat-heatmap-scale (org-stat--palette)))
 
 (defun org-stat--heat-background (face)
+  "Return a face that uses the color of FACE as background."
   (let* ((color (if (symbolp face) (face-foreground face nil t) (plist-get face :foreground)))
          (rgb (and color (color-name-to-rgb color))))
     (if rgb (list :background color :foreground (if (color-dark-p rgb) "white" "black"))
       (list :inherit face :inverse-video t))))
 
 (defun org-stat--cell (days index scale width)
+  "Insert day INDEX of DAYS as a cell of WIDTH columns colored by SCALE."
   (if (or (< index 0) (>= index (length days))) (insert (make-string width ?\s))
     (let* ((day (aref days index))
            (minutes (org-stat-day-minutes day))
@@ -445,9 +485,11 @@ Render functions indent lines by `org-stat-margin', stay within
           (insert " "))))))
 
 (defun org-stat--weekday (index)
+  "Return the abbreviated weekday name for INDEX, Monday first."
   (aref calendar-day-abbrev-array (mod (1+ index) 7)))
 
 (defun org-stat--calendar (days offset scale)
+  "Insert DAYS as week rows, OFFSET days after Monday, colored by SCALE."
   (let* ((label-width (max (string-width "Week of") (org-stat--label-width days)))
          (available (- org-stat-content-width label-width 1))
          (width (max 3 (min (or org-stat-heatmap-columns available) (/ available 7)))))
@@ -462,7 +504,8 @@ Render functions indent lines by `org-stat-margin', stay within
     (insert "\n")))
 
 (defun org-stat--week-layout (week end count left)
-  "Place COUNT weeks from LEFT, sharing spare columns between months."
+  "Place COUNT weeks from WEEK until END at column LEFT.
+Spare columns are shared between months."
   (let* ((labels (cl-loop for i below count
                           for day = (min (1- end) (+ week (* i 7) 6))
                           for month = (org-stat--date day "%b")
@@ -476,6 +519,7 @@ Render functions indent lines by `org-stat-margin', stay within
              collect (cons (+ left i (round (* group extra) (max 1 breaks))) label))))
 
 (defun org-stat--months (layout)
+  "Insert month labels at the columns of LAYOUT."
   (pcase-dolist (`(,column . ,label) layout)
     (when (and label (<= (current-column) column)
                (<= (+ column (string-width label)) (org-stat--right-edge)))
@@ -484,6 +528,8 @@ Render functions indent lines by `org-stat-margin', stay within
   (insert "\n"))
 
 (defun org-stat--contributions (days offset scale)
+  "Insert DAYS as a compact weekday grid, OFFSET days after Monday.
+Cells are colored by SCALE."
   (let* ((start (org-stat-day-date (aref days 0)))
          (end (+ start (length days)))
          (left (+ (length org-stat-margin) 2 (seq-max (mapcar #'string-width calendar-day-abbrev-array))))
@@ -512,20 +558,23 @@ Render functions indent lines by `org-stat-margin', stay within
           (org-stat--calendar days offset scale))))))
 
 (defun org-stat--time (minute midnight)
+  "Format epoch MINUTE as HH:MM, showing MIDNIGHT as 24:00."
   (if (= minute midnight) "24:00" (format-time-string "%R" (* 60 minute))))
 
 (defun org-stat--span-label (span midnight)
+  "Format SPAN as a time range ending at most at MIDNIGHT."
   (string-join (list (org-stat--time (car span) midnight)
                      (org-stat--time (cdr span) midnight))
                (concat " " (car org-stat-timeline-glyphs) " ")))
 
 (defun org-stat--wall-minute (minute midnight)
+  "Return the minute of the day of epoch MINUTE, with MIDNIGHT as 1440."
   (if (= minute midnight) (* 24 60)
     (let ((time (decode-time (* minute 60))))
       (+ (* 60 (decoded-time-hour time)) (decoded-time-minute time)))))
 
 (defun org-stat--line (day width)
-  "Draw DAY on a local wall-clock axis, keeping even short clocks visible."
+  "Draw DAY on a wall-clock axis of WIDTH columns, keeping short clocks visible."
   (let ((end (org-stat--midnight (1+ (org-stat-day-date day))))
         (line (make-vector width (org-stat--muted (cadr org-stat-timeline-glyphs)))))
     (dolist (span (org-stat-day-spans day))
@@ -537,6 +586,7 @@ Render functions indent lines by `org-stat-margin', stay within
     (mapconcat #'identity line "")))
 
 (defun org-stat--axis (width label-width)
+  "Insert hour labels over a timeline of WIDTH columns after LABEL-WIDTH."
   (indent-to (+ (length org-stat-margin) label-width 3))
   (dotimes (i 4)
     (let ((size (- (/ (* (1+ i) width) 4) (/ (* i width) 4))))
@@ -544,6 +594,7 @@ Render functions indent lines by `org-stat-margin', stay within
   (insert (org-stat--styled "24" 'org-stat-label) "\n"))
 
 (defun org-stat--timeline-row (day width label-width)
+  "Insert DAY as a timeline of WIDTH columns after a LABEL-WIDTH date."
   (let ((minutes (org-stat-day-minutes day))
         (label (org-stat--row-date (org-stat-day-date day))))
     (insert org-stat-margin)
@@ -554,6 +605,7 @@ Render functions indent lines by `org-stat-margin', stay within
     (insert "\n")))
 
 (defun org-stat--sessions (day)
+  "Insert the clocked periods of DAY as time ranges."
   (let ((end (org-stat--midnight (1+ (org-stat-day-date day))))
         (gap (org-stat--muted (concat "  " (cadr org-stat-timeline-glyphs) "  "))))
     (insert "\n" org-stat-margin)
@@ -589,6 +641,7 @@ Render functions indent lines by `org-stat-margin', stay within
       (org-stat--sessions (aref days 0)))))
 
 (defun org-stat--visit (button)
+  "Visit the task of BUTTON."
   (let ((marker (button-get button 'task)))
     (unless (marker-buffer marker) (user-error "Source closed; refresh with g"))
     (org-goto-marker-or-bmk marker)
@@ -611,26 +664,31 @@ Render functions indent lines by `org-stat-margin', stay within
   (when org-stat--filter (org-stat-filter-tag nil)))
 
 (defun org-stat--tag-button (button)
+  "Toggle the tag filter of BUTTON."
   (let ((tag (button-get button 'org-stat-tag)))
     (org-stat-filter-tag (unless (equal tag org-stat--filter) tag))))
 
 (defun org-stat--tag-link (tag)
+  "Insert TAG as a button that toggles the tag filter."
   (let ((active (equal tag org-stat--filter)))
     (insert-text-button (concat "#" tag) 'org-stat-tag tag 'action #'org-stat--tag-button
                         'face (if active 'org-stat-selected 'org-stat-tag)
                         'help-echo (if active "Clear tag filter" "Filter dashboard by tag"))))
 
 (defun org-stat--duration-column (minutes)
+  "Insert MINUTES as the leading duration column of a row."
   (insert org-stat-margin
           (org-stat--styled (format "%6s" (org-stat--duration minutes)) 'org-stat-duration)
           (org-stat--muted "  │  ")))
 
 (defun org-stat--progress (elapsed total width face)
+  "Return a bar of WIDTH columns filled by ELAPSED out of TOTAL in FACE."
   (let ((filled (min width (round (* width elapsed) (max 1 total)))))
     (concat (org-stat--styled (make-string filled (string-to-char (car org-stat-timeline-glyphs))) face)
             (org-stat--muted (make-string (- width filled) (string-to-char (cadr org-stat-timeline-glyphs)))))))
 
 (defun org-stat--tag-bar (minutes total)
+  "Insert a bar and percentage for MINUTES out of TOTAL."
   (let* ((share (format "%6d%%" (round (* minutes 100) total)))
          (width (max 0 (- (org-stat--right-edge) (current-column) (length share)))))
     (insert (org-stat--progress minutes total width 'org-stat-active)
@@ -653,6 +711,7 @@ Render functions indent lines by `org-stat-margin', stay within
         (org-stat--tag-bar minutes total)))))
 
 (defun org-stat--task-row (task)
+  "Insert TASK with its duration, tags and file."
   (org-stat--duration-column (org-stat-task-minutes task))
   (let* ((left (current-column))
          (end (org-stat--right-edge))
@@ -694,9 +753,11 @@ Render functions indent lines by `org-stat-margin', stay within
   '((:pomodoro "FOCUS" org-stat-active org-pomodoro-length)
     (:overtime "OVERTIME" warning org-pomodoro-length)
     (:short-break "SHORT BREAK" org-stat-duration org-pomodoro-short-break-length)
-    (:long-break "LONG BREAK" org-stat-duration org-pomodoro-long-break-length)))
+    (:long-break "LONG BREAK" org-stat-duration org-pomodoro-long-break-length))
+  "Pomodoro states with their label, face and duration variable in minutes.")
 
 (defun org-stat--pomodoro (phase width)
+  "Return lines for Pomodoro PHASE with a bar of WIDTH columns."
   (pcase-let* ((`(,state ,label ,face ,duration) phase)
                (target (* 60 (symbol-value duration)))
                (left (ceiling (org-pomodoro-remaining-seconds)))
@@ -710,10 +771,12 @@ Render functions indent lines by `org-stat-margin', stay within
                                    "   ·   " (format-seconds "%02m:%02s target" target))))))
 
 (defun org-stat--visit-clock (_button)
+  "Visit the task that is being clocked."
   (unless (org-clocking-p) (user-error "No active Org clock"))
   (org-clock-goto))
 
 (defun org-stat--clock-lines (width)
+  "Return lines for the running Pomodoro or clock, WIDTH columns wide."
   (let* ((phase (and (fboundp 'org-pomodoro-remaining-seconds)
                      (assq (bound-and-true-p org-pomodoro-state) org-stat--phases)))
          (running (org-clocking-p))

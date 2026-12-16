@@ -28,3 +28,26 @@ and tag for a day, week, month, year or custom range.
 | =q=       | Quit                         |
 
 Only =org-agenda-files= are scanned; set =org-stat-directory= to narrow them.
+
+* Custom widgets
+Each tab in =org-stat-tabs= lists widgets top to bottom. Register your own
+with =org-stat-define-widget=; its =:render= function receives the report and
+inserts text at point, indented by =org-stat-margin=.
+
+#+BEGIN_SRC emacs-lisp
+(org-stat-define-widget 'busiest-day
+  :title "Busiest day" :icon "★"
+  :render (lambda (report)
+            (let ((day (seq-reduce (lambda (best day)
+                                     (if (> (org-stat-day-minutes day) (org-stat-day-minutes best)) day best))
+                                   (org-stat-report-days report)
+                                   (aref (org-stat-report-days report) 0))))
+              (org-stat-insert-heading 'busiest-day)
+              (insert org-stat-margin
+                      (calendar-date-string (calendar-gregorian-from-absolute (org-stat-day-date day)))
+                      "\n"))))
+
+(add-to-list 'org-stat-tabs '(:name "Mine" :icon "★" :widgets (busiest-day tasks)) t)
+#+END_SRC
+
+Add =:dynamic t= to redraw a widget every second while the dashboard is visible.
