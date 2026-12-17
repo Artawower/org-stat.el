@@ -150,7 +150,16 @@ CLOCK: [2026-01-03 Sat 08:00]
 (ert-deftest org-stat-dashboard-opens-today-with-every-builtin-widget ()
   (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
     (let ((text (org-stat-test--text)))
-      (should (string-match-p " DAY +Thursday 01 Jan 2026" text))
+      (should (string-search " DAY  Thursday 01 Jan 2026" text))
+      ;; Unselected tab numbers are muted, so the names stand out.
+      (goto-char (point-min))
+      (search-forward "2 ▦")
+      (should (memq 'org-stat-label (ensure-list (get-text-property (- (point) 3) 'face))))
+      ;; The selected tab is a badge button.
+      (goto-char (point-min))
+      (search-forward "All")
+      (should (eq (get-text-property (1- (point)) 'face) 'org-stat-selected))
+      (should (button-at (1- (point))))
       (should (string-search "Total  3:00 " text))
       (dolist (heading '("◷ Timeline" "◆ Tasks" "# Tags" "09:00 ━ 11:00" "Task A" "#work"))
         (should (string-search heading text)))
@@ -293,8 +302,12 @@ CLOCK: [2026-01-03 Sat 08:00]
         ;; Padding after a badge never inherits its background.
         (search-forward "×  x ")
         (should-not (get-text-property (point) 'face))
-        (re-search-forward "◷ Timeline +")
-        (should-not (get-text-property (1- (point)) 'face))
+        (let ((inhibit-read-only t) (org-stat-content-width 60))
+          (goto-char (point-max))
+          (org-stat-insert-heading 'note "detail")
+          (re-search-backward "Note +detail")
+          (search-forward "detail")
+          (should-not (get-text-property (- (point) 7) 'face)))
         (push-button filter))
       (should-not org-stat--filter)
       ;; Widget headings are badges too.
@@ -302,7 +315,9 @@ CLOCK: [2026-01-03 Sat 08:00]
       (re-search-forward "◆ Tasks +2 +0:30 overlap counted once$")
       (should (eq (get-text-property (match-beginning 0) 'face) 'org-stat-badge))
       (should (= (current-column) (org-stat--right-edge-for-test)))
-      (re-search-forward "# Tags +2 +Shared time counts once per tag\n")
+      (re-search-forward "# Tags +2\n")
+      ;; Explanations live in tooltips, not in the heading line.
+      (should (equal (get-text-property (match-beginning 0) 'help-echo) "Shared time counts once per tag"))
       ;; Left badges share one width, so the text after them starts in one column.
       (should (= (string-width (org-stat--left-badge "DAY"))
                  (string-width (org-stat--left-badge (org-stat--label 'tags)))))
@@ -318,7 +333,7 @@ CLOCK: [2026-01-03 Sat 08:00]
         (should (eq (get-text-property 1 'face (org-stat-badge "X" 'active)) 'org-stat-badge-active))))))
 
 (ert-deftest org-stat-question-mark-toggles-hints ()
-  (let ((org-stat-show-hints nil))
+  (let ((org-stat-show-hints (default-value (quote org-stat-show-hints))))
     (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
       (should-not (string-search "quit" (org-stat-test--text)))
       (org-stat-toggle-hints)

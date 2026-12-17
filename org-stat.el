@@ -121,7 +121,7 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   "Short date format for calendar and timeline rows."
   :type 'string)
 
-(defcustom org-stat-show-hints t
+(defcustom org-stat-show-hints nil
   "Whether new dashboards show the keyboard hints; toggle them with ?."
   :type '(choice (const :tag "Show" t) (const :tag "Hide" nil)))
 
@@ -235,9 +235,10 @@ It receives the time of local midnight starting the day.  Without it,
 
 (defun org-stat-define-widget (name &rest properties)
   "Register widget NAME for use in `org-stat-tabs'.
-PROPERTIES are :title and :icon for its heading, :render, a function
-that receives an `org-stat-report' and inserts the widget at point, and
-:dynamic, non-nil to redraw it every second while the dashboard is visible.
+PROPERTIES are :title and :icon for its heading, :help, a tooltip string
+or function returning one, :render, a function that receives an
+`org-stat-report' and inserts the widget at point, and :dynamic,
+non-nil to redraw it every second while the dashboard is visible.
 Render functions indent lines by `org-stat-margin', stay within
 `org-stat-content-width' columns and may insert nothing to hide the widget."
   (declare (indent 1))
@@ -485,7 +486,7 @@ The spaces carry no properties, so they never extend a badge or button."
 
 (defun org-stat--badge-width ()
   "Return the width shared by the left badges of the selected tab."
-  (apply #'max (string-width "RANGE")
+  (apply #'max 0
          (mapcar (lambda (widget) (string-width (or (org-stat--label widget) "")))
                  (org-stat--tab-widgets))))
 
@@ -495,8 +496,11 @@ The spaces carry no properties, so they never extend a badge or button."
 
 (defun org-stat-insert-heading (widget &optional detail count)
   "Insert the badge of WIDGET with COUNT beside it and DETAIL at the right edge."
-  (insert "\n" org-stat-margin (org-stat--left-badge (org-stat--label widget))
-          (if count (format " %s" count) ""))
+  (let* ((help (plist-get (alist-get widget org-stat--widgets) :help))
+         (badge (org-stat--left-badge (org-stat--label widget))))
+    (when help
+      (put-text-property 0 (length badge) 'help-echo (if (functionp help) (funcall help) help) badge))
+    (insert "\n" org-stat-margin badge (if count (format " %s" count) "")))
   (when detail (org-stat--insert-right detail))
   (insert "\n\n"))
 
@@ -799,9 +803,7 @@ Days are colored by SCALE when DAYS include them."
     (user-error "Timeline glyphs must each occupy one column"))
   (let* ((label-width (org-stat--label-width days))
          (width (org-stat--timeline-width label-width)))
-    (org-stat-insert-heading 'timeline
-                             (concat (org-stat--styled (concat (car org-stat-timeline-glyphs) " active") 'org-stat-active)
-                                     (org-stat--muted (concat "   " (cadr org-stat-timeline-glyphs) " gap"))))
+    (org-stat-insert-heading 'timeline)
     (org-stat--axis width label-width)
     (cl-loop for day across days
              when (or org-stat-show-idle-days (<= (length days) 7) (org-stat-day-spans day))
@@ -913,7 +915,7 @@ Lines keep the faces Org gives them, without the user's mode hooks."
   "Insert MINUTES as the leading duration column of a row."
   (insert org-stat-margin
           (org-stat--styled (format "%6s" (org-stat--duration minutes)) 'org-stat-duration)
-          (org-stat--muted "  │  ")))
+          "    "))
 
 (defun org-stat--progress (elapsed total width face)
   "Return a bar of WIDTH columns filled by ELAPSED out of TOTAL in FACE."
@@ -935,7 +937,7 @@ Lines keep the faces Org gives them, without the user's mode hooks."
 
 (defun org-stat--tag-rows (totals total)
   "Insert the tags heading and a bar for each tag of TOTALS out of TOTAL."
-  (org-stat-insert-heading 'tags (org-stat--muted "Shared time counts once per tag") (length totals))
+  (org-stat-insert-heading 'tags nil (length totals))
   (let ((longest (cl-loop for (tag . _) in totals maximize (string-width tag))))
     (pcase-dolist (`(,tag . ,minutes) totals)
       (org-stat--duration-column minutes)
@@ -1133,10 +1135,15 @@ Unchanged text stays in place, so the mouse highlight does not flicker."
   "Insert the numbered tab bar."
   (insert "\n")
   (cl-loop for tab in org-stat-tabs for i from 1
+           for selected = (eql i org-stat--tab)
            for text = (format " %d %s %s " i (plist-get tab :icon) (plist-get tab :name))
            do (org-stat--wrap-before text)
-           (insert-text-button text 'tab i 'action #'org-stat--tab-button
-                               'face (if (eql i org-stat--tab) 'org-stat-selected 'org-stat-tab)))
+           ;; `make-text-button' returns a propertized copy of a string.
+           (setq text (make-text-button text nil 'tab i 'action #'org-stat--tab-button
+                                        'face (if selected 'org-stat-selected 'org-stat-tab)))
+           ;; Muted numbers read as keys and let the names stand out.
+           (unless selected (add-face-text-property 1 2 'org-stat-label nil text))
+           (insert text))
   (insert "\n\n"))
 
 (defun org-stat--hint-visible-p (command)
@@ -1198,14 +1205,9 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
 (defun org-stat-header-period (_report)
   "Return the shown period as a badge followed by its dates."
   (pcase-let ((`(,unit ,start ,end) org-stat--view))
-    (let* ((label (upcase (symbol-name unit)))
-           (dates (concat " " (when (eq unit 'day) (org-stat--date start "%A ")) (org-stat--date start)
-                          (when (> (- end start) 1)
-                            (concat (org-stat--muted "  →  ") (org-stat--date (1- end))))))
-           (aligned (concat (org-stat--left-badge label) dates)))
-      ;; Narrow windows drop the alignment rather than overflow.
-      (if (<= (string-width aligned) org-stat-content-width) aligned
-        (concat (org-stat-badge label) dates)))))
+    (concat (org-stat-badge (upcase (symbol-name unit))) " "
+            (when (eq unit 'day) (org-stat--date start "%A ")) (org-stat--date start)
+            (when (> (- end start) 1) (concat (org-stat--muted "  →  ") (org-stat--date (1- end)))))))
 
 (defun org-stat-header-filter (_report)
   "Return the active tag filter as a badge that clears it, or nil."
@@ -1397,7 +1399,8 @@ Create it with `org-stat-daily-note-create-function' when it is missing."
 (org-stat-define-widget 'heatmap
   :title "Heatmap" :icon "▦" :render #'org-stat--heatmap)
 (org-stat-define-widget 'timeline
-  :title "Timeline" :icon "◷" :render #'org-stat--timeline)
+  :title "Timeline" :icon "◷" :render #'org-stat--timeline
+  :help (lambda () (format "%s active   %s gap" (car org-stat-timeline-glyphs) (cadr org-stat-timeline-glyphs))))
 (org-stat-define-widget 'task-timeline
   :title "Task timeline" :icon "◷" :render #'org-stat--task-timeline)
 (org-stat-define-widget 'note
@@ -1405,7 +1408,8 @@ Create it with `org-stat-daily-note-create-function' when it is missing."
 (org-stat-define-widget 'tasks
   :title "Tasks" :icon "◆" :render #'org-stat--tasks)
 (org-stat-define-widget 'tags
-  :title "Tags" :icon "#" :render #'org-stat--tags)
+  :title "Tags" :icon "#" :render #'org-stat--tags
+  :help "Shared time counts once per tag")
 (org-stat-define-widget 'header
   :title "Header" :render #'org-stat--header :dynamic t)
 
