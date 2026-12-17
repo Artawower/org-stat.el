@@ -151,7 +151,9 @@ CLOCK: [2026-01-03 Sat 08:00]
   (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
     (let ((text (org-stat-test--text)))
       (should (string-match-p " DAY +Thursday 01 Jan 2026" text))
-      ;; Unselected tab numbers are muted, so the names stand out.
+      ;; Tab numbers are key hints: hidden by default, muted once shown.
+      (should-not (string-search "2 ▦" text))
+      (org-stat-toggle-hints)
       (goto-char (point-min))
       (search-forward "2 ▦")
       (should (memq 'org-stat-label (ensure-list (get-text-property (- (point) 3) 'face))))

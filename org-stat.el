@@ -1138,13 +1138,17 @@ Unchanged text stays in place, so the mouse highlight does not flicker."
   (insert "\n")
   (cl-loop for tab in org-stat-tabs for i from 1
            for selected = (eql i org-stat--tab)
-           for text = (format " %d %s %s " i (plist-get tab :icon) (plist-get tab :name))
+           ;; Tab numbers are key hints, so they follow `org-stat-toggle-hints'.
+           for text = (if org-stat--hints-shown
+                          (format " %d %s %s " i (plist-get tab :icon) (plist-get tab :name))
+                        (format " %s %s " (plist-get tab :icon) (plist-get tab :name)))
            do (org-stat--wrap-before text)
            ;; `make-text-button' returns a propertized copy of a string.
            (setq text (make-text-button text nil 'tab i 'action #'org-stat--tab-button
                                         'face (if selected 'org-stat-selected 'org-stat-tab)))
            ;; Muted numbers read as keys and let the names stand out.
-           (unless selected (add-face-text-property 1 2 'org-stat-label nil text))
+           (unless (or selected (not org-stat--hints-shown))
+             (add-face-text-property 1 2 'org-stat-label nil text))
            (insert text))
   (insert "\n\n"))
 
