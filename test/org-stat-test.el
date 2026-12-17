@@ -154,6 +154,13 @@ CLOCK: [2026-01-03 Sat 08:00]
       (should (string-search "Total  3:00 " text))
       (dolist (heading '("◷ Timeline" "◆ Tasks" "# Tags" "09:00 ━ 11:00" "Task A" "#work"))
         (should (string-search heading text)))
+      ;; Sessions sit right under the bar, starting where it starts.
+      (should (string-match-p "│\\(.*\\)│ +3:00\n *09:00" text))
+      (goto-char (point-min))
+      (search-forward "09:00 ━")
+      (let ((column (- (current-column) 7)))
+        (forward-line -1)
+        (should (equal (char-before (+ (pos-bol) column)) ?│)))
       ;; A single day has no heatmap beside other widgets, only on its own tab.
       (should-not (string-match-p "▦ Heatmap +less" text))
       (org-stat-select-tab 2)
@@ -330,17 +337,18 @@ CLOCK: [2026-01-03 Sat 08:00]
 
 (ert-deftest org-stat-note-shows-the-day-note ()
   (let* ((note (make-temp-file "org-stat-note" nil ".org"
-                               ":PROPERTIES:\n:ID: x\n:END:\n#+TITLE: Day\n\n* Plan\nShip [[https://example.org][it]]\n"))
+                               ":PROPERTIES:\n:ID: x\n:END:\n#+TITLE: Day\n\n* Plan\nShip [[https://example.org][it]]\n- \n"))
          (days nil)
          (org-stat-daily-note-function (lambda (time) (push time days) note)))
     (unwind-protect
         (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
           (let ((text (org-stat-test--text)))
             (should (string-search "✎ Note" text))
-            (should (string-match-p "^ *\\* Plan\n *Ship it$" text))
+            ;; Stars and empty list items are dropped; the heading face marks the heading.
+            (should (string-match-p "^ *Plan\n *Ship it\n\n" text))
             ;; Lines keep Org faces: headings and links look as they do in the note.
             (goto-char (point-min))
-            (search-forward "* Plan")
+            (search-forward "Plan")
             (should (memq 'org-level-1 (ensure-list (get-text-property (1- (point)) 'face))))
             (search-forward "Ship it")
             (should (memq 'org-link (ensure-list (get-text-property (1- (point)) 'face))))

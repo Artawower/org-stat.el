@@ -767,17 +767,19 @@ Days are colored by SCALE when DAYS include them."
   (org-stat--day-link day (string-pad (org-stat--row-date (org-stat-day-date day)) label-width) 'default)
   (org-stat--timeline-bar day width))
 
-(defun org-stat--sessions (day)
-  "Insert the clocked periods of DAY as time ranges."
+(defun org-stat--sessions (day column)
+  "Insert the clocked periods of DAY as muted time ranges from COLUMN."
   (let ((end (org-stat--midnight (1+ (org-stat-day-date day))))
-        (gap (org-stat--muted (concat "  " (cadr org-stat-timeline-glyphs) "  "))))
-    (insert "\n" org-stat-margin)
+        (gap (concat "  " (cadr org-stat-timeline-glyphs) "  ")))
+    (indent-to column)
     (dolist (span (org-stat-day-spans day))
       (let ((label (org-stat--span-label span end)))
-        (when (> (current-column) (length org-stat-margin))
-          (insert (if (< (+ (current-column) (string-width gap) (string-width label))
-                         (org-stat--right-edge)) gap (concat "\n" org-stat-margin))))
-        (insert (org-stat--styled label 'org-stat-active))))
+        (when (> (current-column) column)
+          (if (< (+ (current-column) (string-width gap) (string-width label)) (org-stat--right-edge))
+              (insert (org-stat--muted gap))
+            (insert "\n")
+            (indent-to column)))
+        (insert (org-stat--muted label))))
     (insert "\n")))
 
 (defun org-stat--timeline (report)
@@ -800,7 +802,7 @@ Days are colored by SCALE when DAYS include them."
              when (or org-stat-show-idle-days (<= (length days) 7) (org-stat-day-spans day))
              do (org-stat--timeline-row day width label-width))
     (when (and (= (length days) 1) (org-stat-day-spans (aref days 0)))
-      (org-stat--sessions (aref days 0)))))
+      (org-stat--sessions (aref days 0) (+ (length org-stat-margin) label-width 3)))))
 
 (defun org-stat--task-timeline (report)
   "Insert a timeline row per task of REPORT when it covers a single day."
@@ -846,8 +848,10 @@ Lines keep the faces Org gives them, without the user's mode hooks."
     (let (lines)
       (while (and (not (eobp)) (< (length lines) org-stat-note-lines))
         (let ((line (org-stat--visible-line)))
-          (unless (or (string-empty-p line) (string-match-p "\\`\\(#\\+\\|:[[:alnum:]_-]+:\\)" line))
-            (push line lines)))
+          ;; Skip metadata and empty list items; heading faces make the stars redundant.
+          (unless (or (string-match-p "\\`[ \t]*\\([-+]\\|[0-9]+[.)]\\)?[ \t]*\\'" line)
+                      (string-match-p "\\`\\(#\\+\\|:[[:alnum:]_-]+:\\)" line))
+            (push (replace-regexp-in-string "\\`\\*+ +" "" line) lines)))
         (forward-line))
       (nreverse lines))))
 
