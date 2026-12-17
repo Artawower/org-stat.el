@@ -158,15 +158,15 @@ It receives the time of local midnight starting the day.  Without it,
   "Maximum lines of the daily note shown for a single day."
   :type 'natnum)
 
-(defface org-stat-selected '((t :inherit font-lock-keyword-face :weight bold :inverse-video t))
+(defface org-stat-selected '((t :inherit org-stat-badge))
   "Selected tab.")
 (defface org-stat-tab '((t :inherit default))
   "Unselected tabs.")
-(defface org-stat-label '((t :inherit font-lock-type-face))
+(defface org-stat-label '((t :inherit org-stat-muted))
   "Weekdays and time axis labels.")
 (defface org-stat-heading '((t :inherit font-lock-function-name-face :weight bold))
   "Section headings and date range.")
-(defface org-stat-duration '((t :inherit font-lock-constant-face))
+(defface org-stat-duration '((t :inherit default))
   "Time totals.")
 (defface org-stat-muted '((t :inherit shadow))
   "Secondary labels, hints and timeline gaps.")
@@ -194,7 +194,7 @@ It receives the time of local midnight starting the day.  Without it,
   "Header badges while an Org clock runs.")
 (defface org-stat-badge-muted '((t :inherit org-stat-muted :inverse-video t))
   "Header badges for secondary information.")
-(defface org-stat-key '((t :inherit org-stat-label :weight bold))
+(defface org-stat-key '((t :inherit org-stat-heading))
   "Keys in the keyboard hints.")
 
 (defconst org-stat--untagged "[untagged]"
@@ -584,7 +584,7 @@ Open clocks of the running task end at NOW."
     (cl-loop for index from (- offset) below (length days) by 7
              for date = (+ (org-stat-day-date (aref days 0)) index)
              for label = (string-pad (org-stat--row-date date) label-width)
-             do (insert "\n" org-stat-margin (org-stat--styled label 'org-stat-heading) " ")
+             do (insert "\n" org-stat-margin label " ")
              (dotimes (i 7) (org-stat--cell days (+ index i) scale width)))
     (insert "\n")))
 
@@ -764,8 +764,7 @@ Days are colored by SCALE when DAYS include them."
 (defun org-stat--timeline-row (day width label-width)
   "Insert DAY as a timeline of WIDTH columns after a LABEL-WIDTH date."
   (insert org-stat-margin)
-  (org-stat--day-link day (string-pad (org-stat--row-date (org-stat-day-date day)) label-width)
-                      'org-stat-heading)
+  (org-stat--day-link day (string-pad (org-stat--row-date (org-stat-day-date day)) label-width) 'default)
   (org-stat--timeline-bar day width))
 
 (defun org-stat--sessions (day)
@@ -1027,7 +1026,7 @@ Lines keep the faces Org gives them, without the user's mode hooks."
                                                  'org-stat-tag)))))))
     (when (and running org-clock-heading)
       (push (concat (when-let* ((key (org-stat--key #'org-stat-goto-clock)))
-                      (concat "[" (org-stat--styled key 'org-stat-label) "] "))
+                      (concat "[" (org-stat--styled key 'org-stat-key) "] "))
                     (buttonize (substring-no-properties org-clock-heading)
                                (lambda (_) (org-stat-goto-clock))))
             lines))
