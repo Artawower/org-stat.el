@@ -44,8 +44,8 @@ The line under the tabs has three slots, filled by functions that receive the
 report: =:left= (period), =:middle= (tag filter) and =:right= (total).
 =org-stat-badge= draws a boxed label whose state picks its face: nil
 (=org-stat-badge=), =active= (=org-stat-badge-active=), =muted= or any face.
-Set =org-stat-header-badges= to nil for plain bold labels. The header redraws
-every second, so badges follow the running clock.
+Widget headings use badges too. Set =org-stat-badges= to nil for plain bold
+labels. The header redraws every second, so badges follow the running clock.
 
 #+BEGIN_SRC emacs-lisp
 (setq org-stat-header-slots

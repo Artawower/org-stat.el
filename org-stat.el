@@ -134,8 +134,8 @@ leave its slot empty.  `org-stat-badge' formats boxed labels."
                (const :middle) (choice (const :tag "Empty" nil) function)
                (const :right) (choice (const :tag "Empty" nil) function)))
 
-(defcustom org-stat-header-badges t
-  "Draw badges as filled boxes, or as plain bold text when nil."
+(defcustom org-stat-badges t
+  "Draw header badges and widget headings as filled boxes, or bold text when nil."
   :type 'boolean)
 
 (defcustom org-stat-task-label-width 24
@@ -470,8 +470,7 @@ Open clocks of the running task end at NOW."
   "Insert the icon and title of WIDGET, followed by DETAIL text."
   (let ((properties (alist-get widget org-stat--widgets)))
     (insert "\n" org-stat-margin
-            (org-stat--styled (concat (plist-get properties :icon) "  " (plist-get properties :title))
-                              'org-stat-heading))
+            (org-stat-badge (concat (plist-get properties :icon) "  " (plist-get properties :title))))
     (when detail (org-stat--insert-beside "    " detail))
     (insert "\n\n")))
 
@@ -1148,11 +1147,11 @@ Unchanged text stays in place, so the mouse highlight does not flicker."
 (defun org-stat-badge (text &optional state)
   "Return TEXT as a header badge in STATE.
 STATE is nil, `active', `muted' or a face.  Badges are boxes unless
-`org-stat-header-badges' is nil."
+`org-stat-badges' is nil."
   (let ((face (pcase state
                 ('nil 'org-stat-badge) ('active 'org-stat-badge-active)
                 ('muted 'org-stat-badge-muted) (_ state))))
-    (if org-stat-header-badges
+    (if org-stat-badges
         (org-stat--styled (concat " " text " ") face)
       (org-stat--styled text (list :inherit face :inverse-video nil :weight 'bold)))))
 
@@ -1163,10 +1162,14 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
             (when (> (- end start) 1) (concat (org-stat--muted "  →  ") (org-stat--date (1- end)))))))
 
 (defun org-stat-header-filter (_report)
-  "Return the active tag filter as a button that clears it, or nil."
+  "Return the active tag filter as a badge that clears it, or nil."
   (when org-stat--filter
-    (concat (org-stat--tag-text org-stat--filter)
-            (org-stat--muted (format "  ×  %s" (or (org-stat--key #'org-stat-clear-tag) "RET"))))))
+    (let ((badge (org-stat-badge (format "#%s  ×  %s" org-stat--filter
+                                         (or (org-stat--key #'org-stat-clear-tag) "RET"))
+                                 'muted)))
+      (make-text-button badge nil 'face (get-text-property 0 'face badge)
+                        'action (lambda (_) (org-stat-clear-tag))
+                        'mouse-face 'org-stat-hover 'help-echo "Clear tag filter"))))
 
 (defun org-stat-header-total (report)
   "Return the total of REPORT as a badge, active while an Org clock runs."

@@ -277,7 +277,14 @@ CLOCK: [2026-01-03 Sat 08:00]
       (let ((line (buffer-substring-no-properties (pos-bol) (pos-eol))))
         ;; The filter sits in the middle, between the period and the total.
         (should (string-match-p "DAY .*  #home  ×  x  .*Total  1:00 $" line)))
-      (let ((org-stat-header-badges nil)
+      (search-forward "#home")
+      (should (eq (get-text-property (point) 'face) 'org-stat-badge-muted))
+      (push-button (point))
+      (should-not org-stat--filter)
+      ;; Widget headings are badges too.
+      (search-forward "◆  Tasks")
+      (should (eq (get-text-property (1- (point)) 'face) 'org-stat-badge))
+      (let ((org-stat-badges nil)
             (org-stat-header-slots '(:left nil :middle nil :right (lambda (_) "RIGHT"))))
         (org-stat--render)
         (goto-char (point-min))
