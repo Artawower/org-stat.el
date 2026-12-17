@@ -176,6 +176,8 @@ CLOCK: [2026-01-03 Sat 08:00]
       (should-not (string-match-p "▦ Heatmap +less" text))
       (org-stat-select-tab 2)
       (should (string-match-p "▦ Heatmap +less" (org-stat-test--text)))
+      (org-stat-toggle-hints)
+      (should (string-match-p "▦ Heatmap +\n" (org-stat-test--text)))
       (should-not (string-search "Task A" (org-stat-test--text))))))
 
 (ert-deftest org-stat-dashboard-fits-window-width ()

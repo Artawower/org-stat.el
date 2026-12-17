@@ -648,8 +648,10 @@ Cells are colored by SCALE."
       (let* ((scale (org-stat--heat-scale))
              (start (org-stat-day-date (aref days 0)))
              (offset (- start (org-stat--monday start))))
-        (org-stat-insert-heading 'heatmap (concat (org-stat--muted "less  ") (mapconcat #'cdr scale " ")
-                                                  (org-stat--muted "  more")))
+        ;; The scale is a reading aid, so it follows the key hints.
+        (org-stat-insert-heading 'heatmap (when org-stat--hints-shown
+                                            (concat (org-stat--muted "less  ") (mapconcat #'cdr scale " ")
+                                                    (org-stat--muted "  more"))))
         (cond ((<= (length days) org-stat-compact-after) (org-stat--calendar days offset scale))
               ((eq org-stat-heatmap-style 'months) (org-stat--months-grid days scale))
               (t (org-stat--contributions days offset scale)))))))
