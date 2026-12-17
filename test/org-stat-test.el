@@ -467,7 +467,10 @@ CLOCK: [2026-01-03 Sat 08:00]
       (should (equal org-stat--view year)))
     (goto-char (point-min))
     (let ((day (text-property-search-forward 'day nil (lambda (_ value) value))))
-      (should (eq (get-text-property (prop-match-beginning day) 'mouse-face) 'org-stat-hover))))
+      (should (equal (get-text-property (prop-match-beginning day) 'mouse-face) '(org-stat-hover)))
+      ;; Each day highlights alone, even when cells touch.
+      (should-not (eq (get-text-property (prop-match-beginning day) 'mouse-face)
+                      (get-text-property (prop-match-end day) 'mouse-face)))))
   (let ((org-stat-heatmap-style 'contributions))
     (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
       (org-stat--show (org-stat--period 'year (org-stat-test--day 1 1 2026)))

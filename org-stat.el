@@ -522,8 +522,9 @@ The spaces carry no properties, so they never extend a badge or button."
 (defun org-stat--day-text (day text face)
   "Return TEXT in FACE as a button that opens DAY."
   (let ((date (org-stat-day-date day)))
+    ;; A fresh mouse-face per cell: Emacs highlights a run of `eq' values as one region.
     (make-text-button (copy-sequence text) nil 'face face 'day date 'action #'org-stat--day-button
-                      'mouse-face 'org-stat-hover 'help-echo (concat (org-stat--date date) "  "
+                      'mouse-face (list 'org-stat-hover) 'help-echo (concat (org-stat--date date) "  "
                                                                      (org-stat--duration (org-stat-day-minutes day))))))
 
 (defun org-stat--day-link (day text face)
