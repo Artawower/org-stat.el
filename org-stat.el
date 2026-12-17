@@ -92,6 +92,11 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   "Maximum weeks in each block of the compact calendar."
   :type 'natnum)
 
+(defcustom org-stat-heatmap-style 'months
+  "Heatmap layout for periods longer than `org-stat-compact-after' days."
+  :type '(choice (const :tag "Month calendars" months)
+                 (const :tag "Contribution graph" contributions)))
+
 (defcustom org-stat-timeline-width nil
   "Maximum timeline width, or nil to fill the dashboard."
   :type '(choice (const :tag "Automatic" nil) natnum))
@@ -156,6 +161,12 @@ note widget and `org-stat-daily-note'."
   "Task titles.")
 (defface org-stat-tag '((t :inherit font-lock-keyword-face))
   "Clickable Org tags.")
+(defface org-stat-month '((t :inherit org-stat-heading))
+  "Month titles of the month calendars.")
+(defface org-stat-weekdays '((t :inherit org-stat-label :underline t))
+  "Weekday row of the month calendars.")
+(defface org-stat-today '((t :inherit org-stat-selected))
+  "Today in the month calendars.")
 
 (defconst org-stat--untagged "[untagged]"
   "Category of tasks without tags.")
@@ -451,12 +462,16 @@ Open clocks of the running task end at NOW."
                         org-stat--tab
                       (1+ timeline)))))
 
+(defun org-stat--day-text (day text face)
+  "Return TEXT in FACE as a button that opens DAY."
+  (let ((date (org-stat-day-date day)))
+    (make-text-button (copy-sequence text) nil 'face face 'day date 'action #'org-stat--day-button
+                      'help-echo (concat (org-stat--date date) "  "
+                                         (org-stat--duration (org-stat-day-minutes day))))))
+
 (defun org-stat--day-link (day text face)
   "Insert TEXT in FACE as a button that opens DAY."
-  (let ((date (org-stat-day-date day)))
-    (insert-text-button text 'face face 'day date 'action #'org-stat--day-button
-                        'help-echo (concat (org-stat--date date) "  "
-                                           (org-stat--duration (org-stat-day-minutes day))))))
+  (insert (org-stat--day-text day text face)))
 
 (defun org-stat--palette ()
   "Interpolate theme colors, retaining distinct glyphs on monochrome displays."
@@ -489,12 +504,16 @@ Open clocks of the running task end at NOW."
     (if rgb (list :background color :foreground (if (color-dark-p rgb) "white" "black"))
       (list :inherit face :inverse-video t))))
 
+(defun org-stat--heat-glyph (scale minutes)
+  "Return the styled glyph of SCALE for MINUTES."
+  (cdr (cl-find-if (lambda (level) (<= (car level) minutes)) scale :from-end t)))
+
 (defun org-stat--cell (days index scale width)
   "Insert day INDEX of DAYS as a cell of WIDTH columns colored by SCALE."
   (if (or (< index 0) (>= index (length days))) (insert (make-string width ?\s))
     (let* ((day (aref days index))
            (minutes (org-stat-day-minutes day))
-           (glyph (cdr (cl-find-if (lambda (level) (<= (car level) minutes)) scale :from-end t)))
+           (glyph (org-stat--heat-glyph scale minutes))
            (face (get-text-property 0 'face glyph)))
       (if (or (zerop minutes) (< width 7))
           (org-stat--day-link day (org-stat--center glyph width) face)
@@ -573,9 +592,69 @@ Cells are colored by SCALE."
              (offset (- start (org-stat--monday start))))
         (org-stat-insert-heading 'heatmap (concat (org-stat--muted "less  ") (mapconcat #'cdr scale " ")
                                                   (org-stat--muted "  more")))
-        (if (> (length days) org-stat-compact-after)
-            (org-stat--contributions days offset scale)
-          (org-stat--calendar days offset scale))))))
+        (cond ((<= (length days) org-stat-compact-after) (org-stat--calendar days offset scale))
+              ((eq org-stat-heatmap-style 'months) (org-stat--months-grid days scale))
+              (t (org-stat--contributions days offset scale)))))))
+
+(defconst org-stat--month-width 21
+  "Columns of one month calendar: seven days of three columns.")
+
+(defconst org-stat--month-gap 3
+  "Columns between month calendars.")
+
+(defun org-stat--month-day (days date scale)
+  "Return the cell of absolute DATE, colored by SCALE when DAYS include it."
+  (let* ((index (- date (org-stat-day-date (aref days 0))))
+         (day (and (< -1 index (length days)) (aref days index)))
+         (text (format "%2d " (calendar-extract-day (calendar-gregorian-from-absolute date))))
+         (weekend (> (mod (1- date) 7) 4)))
+    (cond ((not day) (org-stat--styled text 'org-stat-empty))
+          ((= date (org-stat--today)) (org-stat--day-text day text 'org-stat-today))
+          ((> (org-stat-day-minutes day) 0)
+           (let ((glyph (org-stat--heat-glyph scale (org-stat-day-minutes day))))
+             (org-stat--day-text day text (org-stat--heat-background (get-text-property 0 'face glyph)))))
+          (t (org-stat--day-text day text (if weekend 'org-stat-muted 'default))))))
+
+(defun org-stat--month-lines (month year days scale)
+  "Return the title, weekdays and six week lines of MONTH of YEAR.
+Days are colored by SCALE when DAYS include them."
+  (let* ((first (calendar-absolute-from-gregorian (list month 1 year)))
+         (last (+ first (calendar-last-day-of-month month year) -1))
+         (start (org-stat--monday first))
+         (title (format "%s %d" (aref calendar-month-name-array (1- month)) year)))
+    (append
+     (list (org-stat--styled (org-stat--center title org-stat--month-width) 'org-stat-month)
+           (org-stat--styled (mapconcat (lambda (i) (format "%2s " (truncate-string-to-width
+                                                                    (org-stat--weekday i) 2)))
+                                        (number-sequence 0 6) "")
+                             'org-stat-weekdays))
+     (cl-loop for week from start by 7 repeat 6
+              collect (mapconcat (lambda (date)
+                                   (if (<= first date last) (org-stat--month-day days date scale) "   "))
+                                 (number-sequence week (+ week 6)) "")))))
+
+(defun org-stat--months-grid (days scale)
+  "Insert a calendar per month of DAYS, colored by SCALE, in centered rows."
+  (let* ((step (+ org-stat--month-width org-stat--month-gap))
+         (fit (/ (+ org-stat-content-width org-stat--month-gap) step))
+         ;; Divisors of twelve keep the rows of a year even.
+         (columns (or (seq-find (lambda (n) (<= n fit)) '(6 4 3 2)) 1))
+         (indent (make-string (+ (length org-stat-margin)
+                                 (max 0 (/ (- org-stat-content-width (- (* columns step) org-stat--month-gap)) 2)))
+                              ?\s))
+         (first (calendar-gregorian-from-absolute (org-stat-day-date (aref days 0))))
+         (last (calendar-gregorian-from-absolute (org-stat-day-date (aref days (1- (length days))))))
+         (months (cl-loop for index from (+ (* 12 (calendar-extract-year first)) (calendar-extract-month first) -1)
+                          to (+ (* 12 (calendar-extract-year last)) (calendar-extract-month last) -1)
+                          collect (org-stat--month-lines (1+ (% index 12)) (/ index 12) days scale))))
+    (while months
+      (let ((row (seq-take months columns)))
+        (setq months (nthcdr columns months))
+        (dotimes (line 8)
+          (insert indent (mapconcat (lambda (month) (nth line month)) row
+                                    (make-string org-stat--month-gap ?\s))
+                  "\n"))
+        (when months (insert "\n"))))))
 
 (defun org-stat--time (minute midnight)
   "Format epoch MINUTE as HH:MM, showing MIDNIGHT as 24:00."
