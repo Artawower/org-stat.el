@@ -333,7 +333,7 @@ Open clocks of the running task end at NOW."
         (when (and spans (< (caar spans) to))
           (push (cons (max from (caar spans)) to) slices))
         (aset days i (make-org-stat-day :date date :minutes (org-stat--total slices)
-                                         :spans (nreverse slices)))
+                                        :spans (nreverse slices)))
         (setq from to)))
     days))
 
@@ -384,8 +384,8 @@ Open clocks of the running task end at NOW."
                  org-stat--all-tasks))
          (spans (org-stat--task-union rows)))
     (make-org-stat-report :total (org-stat--total spans) :tasks rows
-                           :tags (org-stat--tag-totals rows)
-                           :days (org-stat--daily (nth 1 org-stat--view) (nth 2 org-stat--view) spans))))
+                          :tags (org-stat--tag-totals rows)
+                          :days (org-stat--daily (nth 1 org-stat--view) (nth 2 org-stat--view) spans))))
 
 (defun org-stat--styled (text face)
   "Return TEXT with FACE."
@@ -659,8 +659,8 @@ Cells are colored by SCALE."
   (let* ((label-width (org-stat--label-width days))
          (width (org-stat--timeline-width label-width)))
     (org-stat-insert-heading 'timeline
-                       (concat (org-stat--styled (concat (car org-stat-timeline-glyphs) " active") 'org-stat-active)
-                               (org-stat--muted (concat "   " (cadr org-stat-timeline-glyphs) " gap"))))
+                             (concat (org-stat--styled (concat (car org-stat-timeline-glyphs) " active") 'org-stat-active)
+                                     (org-stat--muted (concat "   " (cadr org-stat-timeline-glyphs) " gap"))))
     (org-stat--axis width label-width)
     (cl-loop for day across days
              when (or org-stat-show-idle-days (<= (length days) 7) (org-stat-day-spans day))
