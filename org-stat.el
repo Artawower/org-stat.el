@@ -486,7 +486,7 @@ The spaces carry no properties, so they never extend a badge or button."
 
 (defun org-stat--badge-width ()
   "Return the width shared by the left badges of the selected tab."
-  (apply #'max 0
+  (apply #'max (string-width "RANGE")
          (mapcar (lambda (widget) (string-width (or (org-stat--label widget) "")))
                  (org-stat--tab-widgets))))
 
@@ -500,7 +500,9 @@ The spaces carry no properties, so they never extend a badge or button."
          (badge (org-stat--left-badge (org-stat--label widget))))
     (when help
       (put-text-property 0 (length badge) 'help-echo (if (functionp help) (funcall help) help) badge))
-    (insert "\n" org-stat-margin badge (if count (format " %s" count) "")))
+    (insert "\n" org-stat-margin badge
+            ;; The count sits against the badge, as a quieter badge of its own.
+            (if count (concat (unless org-stat-badges " ") (org-stat-badge (format "%s" count) 'muted)) "")))
   (when detail (org-stat--insert-right detail))
   (insert "\n\n"))
 
@@ -1205,9 +1207,14 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
 (defun org-stat-header-period (_report)
   "Return the shown period as a badge followed by its dates."
   (pcase-let ((`(,unit ,start ,end) org-stat--view))
-    (concat (org-stat-badge (upcase (symbol-name unit))) " "
-            (when (eq unit 'day) (org-stat--date start "%A ")) (org-stat--date start)
-            (when (> (- end start) 1) (concat (org-stat--muted "  →  ") (org-stat--date (1- end)))))))
+    (let* ((label (upcase (symbol-name unit)))
+           (dates (concat " " (when (eq unit 'day) (org-stat--date start "%A ")) (org-stat--date start)
+                          (when (> (- end start) 1)
+                            (concat (org-stat--muted "  →  ") (org-stat--date (1- end))))))
+           (aligned (concat (org-stat--left-badge label) dates)))
+      ;; Narrow windows drop the alignment rather than overflow.
+      (if (<= (string-width aligned) org-stat-content-width) aligned
+        (concat (org-stat-badge label) dates)))))
 
 (defun org-stat-header-filter (_report)
   "Return the active tag filter as a badge that clears it, or nil."

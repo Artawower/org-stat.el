@@ -150,7 +150,7 @@ CLOCK: [2026-01-03 Sat 08:00]
 (ert-deftest org-stat-dashboard-opens-today-with-every-builtin-widget ()
   (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
     (let ((text (org-stat-test--text)))
-      (should (string-search " DAY  Thursday 01 Jan 2026" text))
+      (should (string-match-p " DAY +Thursday 01 Jan 2026" text))
       ;; Unselected tab numbers are muted, so the names stand out.
       (goto-char (point-min))
       (search-forward "2 ▦")
@@ -315,7 +315,12 @@ CLOCK: [2026-01-03 Sat 08:00]
       (re-search-forward "◆ Tasks +2 +0:30 overlap counted once$")
       (should (eq (get-text-property (match-beginning 0) 'face) 'org-stat-badge))
       (should (= (current-column) (org-stat--right-edge-for-test)))
-      (re-search-forward "# Tags +2\n")
+      ;; The count is a muted badge right against the title badge.
+      (goto-char (pos-bol))
+      (search-forward " 2 ")
+      (should (eq (get-text-property (1- (point)) 'face) 'org-stat-badge-muted))
+      (should (eq (get-text-property (- (point) 4) 'face) 'org-stat-badge))
+      (re-search-forward "# Tags +2 \n")
       ;; Explanations live in tooltips, not in the heading line.
       (should (equal (get-text-property (match-beginning 0) 'help-echo) "Shared time counts once per tag"))
       ;; Left badges share one width, so the text after them starts in one column.
