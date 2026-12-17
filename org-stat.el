@@ -1164,7 +1164,8 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
 (defun org-stat-header-period (_report)
   "Return the shown period as a badge followed by its dates."
   (pcase-let ((`(,unit ,start ,end) org-stat--view))
-    (concat (org-stat-badge (upcase (symbol-name unit))) "  " (org-stat--date start)
+    (concat (org-stat-badge (upcase (symbol-name unit))) "  "
+            (when (eq unit 'day) (org-stat--date start "%A ")) (org-stat--date start)
             (when (> (- end start) 1) (concat (org-stat--muted "  →  ") (org-stat--date (1- end)))))))
 
 (defun org-stat-header-filter (_report)

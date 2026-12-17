@@ -150,7 +150,7 @@ CLOCK: [2026-01-03 Sat 08:00]
 (ert-deftest org-stat-dashboard-opens-today-with-every-builtin-widget ()
   (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
     (let ((text (org-stat-test--text)))
-      (should (string-search " DAY   01 Jan 2026" text))
+      (should (string-search " DAY   Thursday 01 Jan 2026" text))
       (should (string-search "Total  3:00 " text))
       (dolist (heading '("◷  Timeline" "◆  Tasks" "#  Tags" "09:00 ━ 11:00" "Task A" "#work"))
         (should (string-search heading text)))
