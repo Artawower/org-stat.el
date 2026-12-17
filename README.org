@@ -39,6 +39,14 @@ org-roam style =daily/<id>-YYYY_MM_DD.org= files:
                                 org-directory)))))
 #+END_SRC
 
+When the note does not exist, =n= calls =org-stat-daily-note-create-function=
+with the same time to create and visit it, e.g. with org-node:
+
+#+BEGIN_SRC emacs-lisp
+(setq org-stat-daily-note-create-function
+      (lambda (time) (org-node-seq-goto "d" (format-time-string "%Y-%m-%d" time))))
+#+END_SRC
+
 * Header
 The line under the tabs has three slots, filled by functions that receive the
 report: =:left= (period), =:middle= (tag filter) and =:right= (total).

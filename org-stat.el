@@ -148,6 +148,12 @@ It receives the time of local midnight starting the day.  Enables the
 note widget and `org-stat-daily-note'."
   :type '(choice (const :tag "None" nil) function))
 
+(defcustom org-stat-daily-note-create-function nil
+  "Function that creates and visits the note of a day that has none.
+It receives the time of local midnight starting the day.  Without it,
+`org-stat-daily-note' only opens notes that already exist."
+  :type '(choice (const :tag "None" nil) function))
+
 (defcustom org-stat-note-lines 12
   "Maximum lines of the daily note shown for a single day."
   :type 'natnum)
@@ -1105,7 +1111,7 @@ Unchanged text stays in place, so the mouse highlight does not flicker."
     ('org-stat-back org-stat--back)
     ('org-stat-goto-clock (org-clocking-p))
     ('org-stat-pomodoro (fboundp 'org-pomodoro))
-    ('org-stat-daily-note org-stat-daily-note-function)
+    ('org-stat-daily-note (or org-stat-daily-note-function org-stat-daily-note-create-function))
     (_ t)))
 
 (defun org-stat--hint (key label)
@@ -1333,11 +1339,18 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
   (org-stat-refresh))
 
 (defun org-stat-daily-note ()
-  "Open the note of the shown day, or of today for longer periods."
+  "Open the note of the shown day, or of today for longer periods.
+Create it with `org-stat-daily-note-create-function' when it is missing."
   (interactive)
-  (unless org-stat-daily-note-function (user-error "Set `org-stat-daily-note-function' first"))
-  (let ((day (if (eq (car org-stat--view) 'day) (nth 1 org-stat--view) (org-stat--today))))
-    (find-file (or (org-stat--note-file day) (user-error "No note for %s" (org-stat--date day))))))
+  (unless (or org-stat-daily-note-function org-stat-daily-note-create-function)
+    (user-error "Set `org-stat-daily-note-function' first"))
+  (let* ((day (if (eq (car org-stat--view) 'day) (nth 1 org-stat--view) (org-stat--today)))
+         (file (org-stat--note-file day)))
+    (cond ((and file (or (file-exists-p file) (not org-stat-daily-note-create-function)))
+           (find-file file))
+          (org-stat-daily-note-create-function
+           (funcall org-stat-daily-note-create-function (* 60 (org-stat--midnight day))))
+          (t (user-error "No note for %s" (org-stat--date day))))))
 
 (org-stat-define-widget 'clock
   :title "Clock" :icon "◉" :render #'org-stat--live-clock :dynamic t)
