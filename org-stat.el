@@ -56,7 +56,8 @@
     (:name "Heatmap"  :icon "▦" :widgets (heatmap))
     (:name "Timeline" :icon "◷" :widgets (clock timeline task-timeline note))
     (:name "Tasks"    :icon "◆" :widgets (tasks))
-    (:name "Tags"     :icon "#" :widgets (tags)))
+    (:name "Tags"     :icon "#" :widgets (tags))
+    (:name "Habits"   :icon "✓" :widgets (habits)))
   "Dashboard tabs in display order, each listing its widgets top to bottom.
 Widgets are names registered with `org-stat-define-widget'."
   :type '(repeat (list (const :name) (string :tag "Name")
@@ -153,6 +154,10 @@ note widget and `org-stat-daily-note'."
 It receives the time of local midnight starting the day.  Without it,
 `org-stat-daily-note' only opens notes that already exist."
   :type '(choice (const :tag "None" nil) function))
+
+(defcustom org-stat-save-habits t
+  "Save the Org file after changing a habit from the dashboard."
+  :type 'boolean)
 
 (defcustom org-stat-note-lines 12
   "Maximum lines of the daily note shown for a single day."
@@ -344,14 +349,18 @@ Open clocks of the running task end at NOW."
      (when-let* ((span (org-stat--clock start end now)))
        (push span (gethash (org-stat--heading-marker) tasks))))))
 
+(defun org-stat--files ()
+  "Return the agenda files inside `org-stat-directory'."
+  (seq-filter (lambda (file) (or (not org-stat-directory) (file-in-directory-p file org-stat-directory)))
+              (org-agenda-files t)))
+
 (defun org-stat--collect (start end)
   "Group clocks between epoch minutes START and END by their heading marker."
   (let ((tasks (make-hash-table :test #'equal))
         (now (org-stat--minutes (current-time))))
-    (dolist (file (org-agenda-files t))
-      (when (or (not org-stat-directory) (file-in-directory-p file org-stat-directory))
-        (with-current-buffer (org-get-agenda-file-buffer file)
-          (org-stat--scan tasks start end now))))
+    (dolist (file (org-stat--files))
+      (with-current-buffer (org-get-agenda-file-buffer file)
+        (org-stat--scan tasks start end now)))
     tasks))
 
 (defun org-stat--merge (spans)
@@ -1008,6 +1017,216 @@ Lines keep the faces Org gives them, without the user's mode hooks."
                                (length rows)))
     (dolist (row rows) (org-stat--task-row row))))
 
+(cl-defstruct org-stat-habit marker title type goal values)
+
+(defconst org-stat--count-re
+  "^[ \t]*- Count \\([0-9]+\\) \\[\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)"
+  "Log line recording how many times a habit was done on a day.")
+
+(defconst org-stat--habit-cell 4
+  "Columns of one day in the habits grid.")
+
+(defun org-stat--day-of (minute)
+  "Return the absolute day containing epoch MINUTE."
+  (let ((time (decode-time (* 60 minute))))
+    (calendar-absolute-from-gregorian
+     (list (decoded-time-month time) (decoded-time-day time) (decoded-time-year time)))))
+
+(defun org-stat--entry-end ()
+  "Return the end of the entry at point, before its first child."
+  (save-excursion (outline-next-heading) (point)))
+
+(defun org-stat--habit-values (type now)
+  "Return the values per absolute day logged in the entry at point.
+When TYPE is `time', sum the entry's own clocked minutes, ending a
+running clock at NOW; other types read Count lines."
+  (let ((values (make-hash-table)) (limit (org-stat--entry-end)))
+    (save-excursion
+      (if (eq type 'time)
+          (while (re-search-forward org-clock-line-re limit t)
+            (pcase-let ((`(,a . ,b) (or (org-stat--clock 0 most-positive-fixnum now) '(0 . 0))))
+              (while (< a b)
+                (let* ((day (org-stat--day-of a))
+                       (next (min b (org-stat--midnight (1+ day)))))
+                  (cl-incf (gethash day values 0) (- next a))
+                  (setq a next)))))
+        (while (re-search-forward org-stat--count-re limit t)
+          ;; Read both groups first: parsing the date clobbers the match data.
+          (let ((count (string-to-number (match-string 1))) (date (match-string 2)))
+            (cl-incf (gethash (org-time-string-to-absolute date) values 0) count)))))
+    values))
+
+(defun org-stat--habit-at-point (now)
+  "Return the habit of the heading at point, or nil without a known HABIT type.
+A running clock ends at NOW."
+  (when-let* ((type (car (memq (intern (downcase (or (org-entry-get nil "HABIT") "")))
+                               '(time count check)))))
+    (make-org-stat-habit
+     :marker (point-marker) :type type
+     :title (substring-no-properties (org-get-heading t t t t))
+     :goal (max 1 (string-to-number (or (org-entry-get nil "HABIT_GOAL")
+                                        (if (eq type 'time) "30" "1"))))
+     :values (org-stat--habit-values type now))))
+
+(defun org-stat--habits ()
+  "Return the headings of the agenda files with a HABIT property."
+  (let ((now (org-stat--minutes (current-time))) habits)
+    (dolist (file (org-stat--files))
+      (with-current-buffer (org-get-agenda-file-buffer file)
+        (org-with-wide-buffer
+         (goto-char (point-min))
+         (while (re-search-forward "^[ \t]*:HABIT:" nil t)
+           (when-let* ((habit (save-excursion (org-back-to-heading t) (org-stat--habit-at-point now))))
+             (push habit habits))))))
+    (nreverse habits)))
+
+(defun org-stat--habit-value (habit day)
+  "Return the value of HABIT on absolute DAY."
+  (gethash day (org-stat-habit-values habit) 0))
+
+(defun org-stat--habit-met-p (habit day)
+  "Return non-nil if HABIT reached its goal on absolute DAY."
+  (>= (org-stat--habit-value habit day) (org-stat-habit-goal habit)))
+
+(defun org-stat--habit-stats (habit)
+  "Return the days HABIT met its goal and its streak, as text.
+An unfinished today does not break the streak."
+  (let ((day (org-stat--today)) (streak 0))
+    (unless (org-stat--habit-met-p habit day) (cl-decf day))
+    (while (org-stat--habit-met-p habit day) (cl-incf streak) (cl-decf day))
+    (format "%d days  %d streak"
+            (cl-loop for value being the hash-values of (org-stat-habit-values habit)
+                     count (>= value (org-stat-habit-goal habit)))
+            streak)))
+
+(defun org-stat--habit-progress (habit value)
+  "Describe VALUE of HABIT against its goal."
+  (let ((goal (org-stat-habit-goal habit)))
+    (pcase (org-stat-habit-type habit)
+      ('time (format "%s / %s" (org-stat--duration value) (org-stat--duration goal)))
+      ('check (if (> value 0) "done" "not done"))
+      (_ (format "%d / %d" value goal)))))
+
+(defun org-stat--habit-cell (habit day palette)
+  "Return the cell of HABIT on absolute DAY, colored from PALETTE by progress."
+  (let* ((value (org-stat--habit-value habit day))
+         (top (1- (length palette)))
+         (text (cond ((zerop value) "·")
+                     ((eq (org-stat-habit-type habit) 'check) "✓")
+                     (t (number-to-string (min value 999))))))
+    (make-text-button
+     (org-stat--center text org-stat--habit-cell) nil
+     'face (if (zerop value) 'org-stat-empty
+             (org-stat--heat-background
+              (nth (min top (max 1 (ceiling (* top value) (org-stat-habit-goal habit)))) palette)))
+     ;; A fresh mouse-face per cell: Emacs highlights a run of `eq' values as one region.
+     'mouse-face (list 'org-stat-hover) 'habit habit 'day day 'action #'org-stat--habit-button
+     'help-echo (concat (org-stat--date day) "  " (org-stat--habit-progress habit value)))))
+
+(defun org-stat--habit-days (report)
+  "Return the days of habit cells: the period of REPORT, at least a week."
+  (let* ((days (org-stat-report-days report))
+         (last (org-stat-day-date (aref days (1- (length days))))))
+    (number-sequence (- last (max 7 (length days)) -1) last)))
+
+(defun org-stat--habits-widget (report)
+  "Insert a row of day cells per habit, ending with the period of REPORT."
+  (when-let* ((habits (org-stat--habits)))
+    (let* ((stats (mapcar #'org-stat--habit-stats habits))
+           (palette (org-stat--palette))
+           (stats-width (apply #'max (mapcar #'string-width stats)))
+           (fit (max 1 (/ (- org-stat-content-width 12 2 stats-width) org-stat--habit-cell)))
+           (days (last (org-stat--habit-days report) fit))
+           (label-width (- org-stat-content-width (* org-stat--habit-cell (length days)) 2 stats-width)))
+      (org-stat-insert-heading 'habits nil (length habits))
+      (dolist (format '("%a" "%d"))
+        (insert org-stat-margin (make-string label-width ?\s))
+        (dolist (day days)
+          (insert (org-stat--styled (org-stat--center (truncate-string-to-width (org-stat--date day format) 2)
+                                                      org-stat--habit-cell)
+                                    (if (= day (org-stat--today)) 'org-stat-heading 'org-stat-label))))
+        (insert "\n"))
+      (cl-loop for habit in habits for stat in stats
+               do (insert org-stat-margin)
+               (insert-text-button (truncate-string-to-width (org-stat-habit-title habit) (1- label-width)
+                                                             nil nil "…")
+                                   'face 'org-stat-task 'task (org-stat-habit-marker habit)
+                                   'action #'org-stat--visit
+                                   'help-echo (format "%s habit, goal %s" (org-stat-habit-type habit)
+                                                      (org-stat--habit-progress
+                                                       habit (org-stat-habit-goal habit))))
+               (org-stat--indent-to (+ (length org-stat-margin) label-width))
+               (dolist (day days) (insert (org-stat--habit-cell habit day palette)))
+               (insert "  " (org-stat--muted (string-pad stat stats-width nil t)) "\n")))))
+
+(defun org-stat--set-count (day count)
+  "Log COUNT for absolute DAY in the entry at point, removing the line at zero."
+  (save-excursion
+    (let ((limit (org-stat--entry-end))
+          (date (org-stat--date day "%Y-%m-%d")))
+      (if (re-search-forward (concat "^[ \t]*- Count [0-9]+ \\[" date "[^]\n]*\\].*\n?") limit t)
+          (replace-match (if (> count 0)
+                             (format "- Count %d %s\n" count (org-stat--date day "[%Y-%m-%d %a]"))
+                           "")
+                         t t)
+        (when (> count 0)
+          (goto-char (org-log-beginning t))
+          (insert (format "- Count %d %s\n" count (org-stat--date day "[%Y-%m-%d %a]"))))))))
+
+(defun org-stat--add-minutes (day minutes)
+  "Log MINUTES on absolute DAY as a closed clock in the entry at point."
+  ;; shortcut: past sessions start at noon, ask for a start time if overlaps matter.
+  (let ((start (* 60 (+ (org-stat--midnight day) (* 12 60)))))
+    (save-excursion
+      (org-clock-find-position nil)
+      (insert "CLOCK: " (format-time-string (org-time-stamp-format t t) start)
+              "--" (format-time-string (org-time-stamp-format t t) (+ start (* 60 minutes))) "\n")
+      (forward-line -1)
+      (org-indent-line)
+      (end-of-line)
+      (org-clock-update-time-maybe))))
+
+(defun org-stat--habit-time (habit day)
+  "Clock HABIT in or out today, or ask for minutes on another DAY."
+  (if (= day (org-stat--today))
+      (if (and (org-clocking-p) (eq (marker-buffer org-clock-hd-marker) (current-buffer))
+               (= org-clock-hd-marker (point)))
+          (org-clock-out)
+        (org-clock-in))
+    (org-stat--add-minutes day (read-number (format "Minutes of %s on %s: " (org-stat-habit-title habit)
+                                                    (org-stat--date day))
+                                            (org-stat-habit-goal habit)))))
+
+(defun org-stat-habit-change (habit day delta)
+  "Change HABIT on absolute DAY by DELTA, then save and refresh.
+Counts move by DELTA, checks toggle and time habits clock in or out
+today or take minutes for other days."
+  (let ((marker (org-stat-habit-marker habit))
+        (value (org-stat--habit-value habit day)))
+    (unless (marker-buffer marker) (user-error "Source closed; refresh with g"))
+    (with-current-buffer (marker-buffer marker)
+      (org-with-wide-buffer
+       (goto-char marker)
+       (pcase (org-stat-habit-type habit)
+         ('time (if (> delta 0) (org-stat--habit-time habit day)
+                  (user-error "Remove clocked time by editing its CLOCK line")))
+         ('check (org-stat--set-count day (if (> value 0) 0 1)))
+         (_ (org-stat--set-count day (max 0 (+ value delta))))))
+      (when (and org-stat-save-habits buffer-file-name) (save-buffer))))
+  (org-stat-refresh))
+
+(defun org-stat--habit-button (button)
+  "Advance the habit cell of BUTTON, or step it back with a prefix argument."
+  (org-stat-habit-change (button-get button 'habit) (button-get button 'day)
+                         (if current-prefix-arg -1 1)))
+
+(defun org-stat-habit-decrement ()
+  "Step the habit cell at point back by one."
+  (interactive)
+  (let ((button (button-at (point))))
+    (unless (and button (button-get button 'habit)) (user-error "Move to a habit cell"))
+    (org-stat-habit-change (button-get button 'habit) (button-get button 'day) -1)))
+
 (defvar org-pomodoro-state)
 (declare-function org-pomodoro-remaining-seconds "ext:org-pomodoro")
 
@@ -1431,6 +1650,9 @@ Create it with `org-stat-daily-note-create-function' when it is missing."
   :title "Note" :icon "✎" :render #'org-stat--note)
 (org-stat-define-widget 'tasks
   :title "Tasks" :icon "◆" :render #'org-stat--tasks)
+(org-stat-define-widget 'habits
+  :title "Habits" :icon "✓" :render #'org-stat--habits-widget
+  :help "RET or click: +1, toggle or clock; C-u RET or -: step back")
 (org-stat-define-widget 'tags
   :title "Tags" :icon "#" :render #'org-stat--tags
   :help "Shared time counts once per tag")
@@ -1447,6 +1669,7 @@ Create it with `org-stat-daily-note-create-function' when it is missing."
   "g" #'org-stat-refresh    "f" #'org-stat-filter-tag
   "x" #'org-stat-clear-tag  "o" #'org-stat-goto-clock
   "p" #'org-stat-pomodoro   "n" #'org-stat-daily-note
+  "-" #'org-stat-habit-decrement
   "?" #'org-stat-toggle-hints "q" #'org-stat-quit)
 
 (dotimes (i 9)

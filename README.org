@@ -47,6 +47,32 @@ with the same time to create and visit it, e.g. with org-node:
       (lambda (time) (org-node-seq-goto "d" (format-time-string "%Y-%m-%d" time))))
 #+END_SRC
 
+* Habits
+The Habits tab shows a row of day cells for every agenda heading with a
+=HABIT= property. A cell's color is its progress towards =HABIT_GOAL=:
+
+| =HABIT= | Daily value                          | =HABIT_GOAL= default | =RET= on a cell                      |
+|---------+--------------------------------------+----------------------+--------------------------------------|
+| =time=  | Minutes from the entry's =CLOCK= lines | 30 minutes           | Clock in/out today, add minutes earlier |
+| =count= | =- Count N [date]= log lines           | 1                    | +1                                   |
+| =check= | =- Count 1 [date]= log lines           | 1                    | Toggle                               |
+
+=C-u RET= or =-= steps a count back; a day at zero loses its line. Changes go
+where Org puts logs (=org-log-into-drawer=) and the file is saved unless
+=org-stat-save-habits= is nil. Everything is plain Org, so other tools can read
+and write the same format:
+
+#+BEGIN_SRC org
+,* English words
+:PROPERTIES:
+:HABIT:      count
+:HABIT_GOAL: 5
+:END:
+:LOGBOOK:
+- Count 3 [2026-12-18 Fri]
+:END:
+#+END_SRC
+
 * Header
 The line under the tabs has three slots, filled by functions that receive the
 report: =:left= (period), =:middle= (tag filter) and =:right= (total).

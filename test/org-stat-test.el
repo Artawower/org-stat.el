@@ -481,6 +481,136 @@ CLOCK: [2026-01-03 Sat 08:00]
       (org-stat-select-tab 2)
       (should-not (string-search "January 2026" (org-stat-test--text))))))
 
+(defconst org-stat-test--habits "\
+* Meditate
+:PROPERTIES:
+:HABIT: time
+:HABIT_GOAL: 30
+:END:
+:LOGBOOK:
+CLOCK: [2026-01-01 Thu 07:00]--[2026-01-01 Thu 07:40] =>  0:40
+CLOCK: [2025-12-31 Wed 23:50]--[2026-01-01 Thu 00:10] =>  0:20
+:END:
+* Words
+:PROPERTIES:
+:HABIT: count
+:HABIT_GOAL: 5
+:END:
+:LOGBOOK:
+- Count 5 [2025-12-31 Wed]
+- Count 3 [2026-01-01 Thu]
+:END:
+* Stretch
+:PROPERTIES:
+:HABIT: check
+:END:
+"
+  "Habits fixture: minutes across midnight, a count below its goal and an empty check.")
+
+(defmacro org-stat-test--with-habits (&rest body)
+  "Open the Habits tab on 1 Jan 2026 over `org-stat-test--habits' and run BODY."
+  (declare (indent 0) (debug t))
+  `(let ((org-stat-test--agenda org-stat-test--habits))
+     (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
+       (org-stat-select-tab (length org-stat-tabs))
+       ,@body)))
+
+(defun org-stat-test--habit-cell (title day)
+  "Move to the cell of habit TITLE on absolute DAY and return its text."
+  (goto-char (point-min))
+  (let (found)
+    (while (and (not found) (text-property-search-forward 'day day #'eql))
+      (let ((habit (get-text-property (1- (point)) 'habit)))
+        (when (and habit (equal (org-stat-habit-title habit) title))
+          (setq found (button-at (1- (point)))))))
+    (goto-char (button-start found))
+    (string-trim (button-label found))))
+
+(defun org-stat-test--file-text ()
+  "Return the text of the agenda fixture buffer."
+  (with-current-buffer (find-buffer-visiting (car org-agenda-files))
+    (buffer-substring-no-properties (point-min) (point-max))))
+
+(ert-deftest org-stat-habits-read-goals-and-logs ()
+  (let ((org-stat-test--agenda org-stat-test--habits))
+    (org-stat-test--with-agenda
+      (cl-letf (((symbol-function 'org-stat--today) (lambda () (org-stat-test--day 1 1 2026))))
+        (pcase-let ((`(,meditate ,words ,stretch) (org-stat--habits))
+                    (jan1 (org-stat-test--day 1 1 2026))
+                    (dec31 (org-stat-test--day 12 31 2025)))
+          (should (equal (mapcar #'org-stat-habit-type (list meditate words stretch)) '(time count check)))
+          (should (equal (mapcar #'org-stat-habit-goal (list meditate words stretch)) '(30 5 1)))
+          ;; A clock across midnight splits between both days.
+          (should (= (org-stat--habit-value meditate jan1) 50))
+          (should (= (org-stat--habit-value meditate dec31) 10))
+          (should (= (org-stat--habit-value words dec31) 5))
+          ;; Today below the goal does not break yesterday's streak.
+          (should (equal (org-stat--habit-stats words) "1 days  1 streak"))
+          (should (equal (org-stat--habit-stats meditate) "1 days  1 streak"))
+          (should (equal (org-stat--habit-stats stretch) "0 days  0 streak")))))))
+
+(ert-deftest org-stat-habits-grid-fits-and-colors-progress ()
+  (org-stat-test--with-habits
+    (let ((jan1 (org-stat-test--day 1 1 2026)))
+      (should (string-match-p "✓ Habits +3" (org-stat-test--text)))
+      (should (equal (org-stat-test--habit-cell "Words" jan1) "3"))
+      (should (string-search "3 / 5" (get-text-property (point) 'help-echo)))
+      (should (equal (org-stat-test--habit-cell "Meditate" jan1) "50"))
+      ;; A met goal takes the hottest color; an empty day stays muted.
+      (should (consp (get-text-property (point) 'face)))
+      (should (equal (org-stat-test--habit-cell "Stretch" jan1) "·"))
+      (should (eq (get-text-property (point) 'face) 'org-stat-empty))
+      (dolist (width '(40 80 120))
+        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+          (org-stat--render)
+          (goto-char (point-min))
+          (while (not (eobp))
+            (should (<= (string-width (buffer-substring (pos-bol) (pos-eol))) width))
+            (forward-line)))))))
+
+(ert-deftest org-stat-habits-cells-log-counts-and-checks ()
+  (org-stat-test--with-habits
+    (let ((jan1 (org-stat-test--day 1 1 2026))
+          (dec30 (org-stat-test--day 12 30 2025)))
+      (org-stat-test--habit-cell "Words" jan1)
+      (push-button)
+      (should (string-search "- Count 4 [2026-01-01" (org-stat-test--file-text)))
+      (should (equal (org-stat-test--habit-cell "Words" jan1) "4"))
+      (org-stat-test--habit-cell "Words" dec30)
+      (push-button)
+      (should (string-search "- Count 1 [2025-12-30" (org-stat-test--file-text)))
+      ;; Stepping back to zero removes the day's line.
+      (org-stat-test--habit-cell "Words" dec30)
+      (org-stat-habit-decrement)
+      (should-not (string-search "[2025-12-30" (org-stat-test--file-text)))
+      ;; A check toggles, and its log lands in the entry's own drawer.
+      (org-stat-test--habit-cell "Stretch" jan1)
+      (push-button)
+      (should (string-match-p "\\* Stretch\n\\(?:.*\n\\)*?- Count 1 \\[2026-01-01" (org-stat-test--file-text)))
+      (should (equal (org-stat-test--habit-cell "Stretch" jan1) "✓"))
+      (push-button)
+      (should (equal (org-stat-test--habit-cell "Stretch" jan1) "·"))
+      (should-not (buffer-modified-p (find-buffer-visiting (car org-agenda-files)))))))
+
+(ert-deftest org-stat-habits-time-cells-clock-or-add-minutes ()
+  (org-stat-test--with-habits
+    (let ((jan1 (org-stat-test--day 1 1 2026))
+          (dec30 (org-stat-test--day 12 30 2025))
+          clocked)
+      (cl-letf (((symbol-function 'read-number) (lambda (&rest _) 15))
+                ((symbol-function 'org-clock-in) (lambda (&rest _) (push 'in clocked))))
+        (org-stat-test--habit-cell "Meditate" dec30)
+        (push-button)
+        (should (string-match-p "CLOCK: \\[2025-12-30 [^]]* 12:00\\]--\\[2025-12-30 [^]]* 12:15\\] =>  0:15"
+                                (org-stat-test--file-text)))
+        (should (equal (org-stat-test--habit-cell "Meditate" dec30) "15"))
+        ;; Today starts the real Org clock instead of asking.
+        (org-stat-test--habit-cell "Meditate" jan1)
+        (push-button)
+        (should (equal clocked '(in)))
+        (org-stat-test--habit-cell "Meditate" jan1)
+        (should-error (org-stat-habit-decrement) :type 'user-error)))))
+
 (defvar org-pomodoro-length)
 (defvar org-pomodoro-short-break-length)
 (defvar org-pomodoro-long-break-length)
