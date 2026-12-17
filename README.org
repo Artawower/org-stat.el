@@ -57,6 +57,9 @@ The Habits tab shows a row of day cells for every agenda heading with a
 | =count= | =- Count N [date]= log lines           | 1                    | +1                                   |
 | =check= | =- Count 1 [date]= log lines           | 1                    | Toggle                               |
 
+Org habits (=:STYLE: habit=) without a =HABIT= property are =check= habits,
+done on the days of their =State "DONE"= and =CLOSING NOTE= log lines.
+
 =C-u RET= or =-= steps a count back; a day at zero loses its line. Changes go
 where Org puts logs (=org-log-into-drawer=) and the file is saved unless
 =org-stat-save-habits= is nil. Everything is plain Org, so other tools can read

@@ -484,6 +484,7 @@ CLOCK: [2026-01-03 Sat 08:00]
 (defconst org-stat-test--habits "\
 * Meditate
 :PROPERTIES:
+:STYLE: habit
 :HABIT: time
 :HABIT_GOAL: 30
 :END:
@@ -504,8 +505,18 @@ CLOCK: [2025-12-31 Wed 23:50]--[2026-01-01 Thu 00:10] =>  0:20
 :PROPERTIES:
 :HABIT: check
 :END:
+* TODO Sport
+SCHEDULED: <2026-01-02 Fri .+1d>
+:PROPERTIES:
+:STYLE: habit
+:END:
+:LOGBOOK:
+- State \"DONE\"       from \"TODO\"       [2025-12-31 Wed 18:00]
+:END:
+- CLOSING NOTE [2025-12-30 Tue 18:00]
 "
-  "Habits fixture: minutes across midnight, a count below its goal and an empty check.")
+  "Habits fixture: minutes across midnight, a count below its goal, an empty check
+and an Org habit with its own completion log.")
 
 (defmacro org-stat-test--with-habits (&rest body)
   "Open the Habits tab on 1 Jan 2026 over `org-stat-test--habits' and run BODY."
@@ -535,10 +546,13 @@ CLOCK: [2025-12-31 Wed 23:50]--[2026-01-01 Thu 00:10] =>  0:20
   (let ((org-stat-test--agenda org-stat-test--habits))
     (org-stat-test--with-agenda
       (cl-letf (((symbol-function 'org-stat--today) (lambda () (org-stat-test--day 1 1 2026))))
-        (pcase-let ((`(,meditate ,words ,stretch) (org-stat--habits))
+        (pcase-let ((`(,meditate ,words ,stretch ,sport) (org-stat--habits))
                     (jan1 (org-stat-test--day 1 1 2026))
                     (dec31 (org-stat-test--day 12 31 2025)))
-          (should (equal (mapcar #'org-stat-habit-type (list meditate words stretch)) '(time count check)))
+          ;; An Org habit is a check habit by default; HABIT wins over STYLE, once per heading.
+          (should (equal (mapcar #'org-stat-habit-type (list meditate words stretch sport))
+                         '(time count check check)))
+          (should (= (length (org-stat--habits)) 4))
           (should (equal (mapcar #'org-stat-habit-goal (list meditate words stretch)) '(30 5 1)))
           ;; A clock across midnight splits between both days.
           (should (= (org-stat--habit-value meditate jan1) 50))
@@ -547,12 +561,16 @@ CLOCK: [2025-12-31 Wed 23:50]--[2026-01-01 Thu 00:10] =>  0:20
           ;; Today below the goal does not break yesterday's streak.
           (should (equal (org-stat--habit-stats words) "1 days  1 streak"))
           (should (equal (org-stat--habit-stats meditate) "1 days  1 streak"))
-          (should (equal (org-stat--habit-stats stretch) "0 days  0 streak")))))))
+          (should (equal (org-stat--habit-stats stretch) "0 days  0 streak"))
+          ;; Org's own DONE state changes and closing notes count as done days.
+          (should (= (org-stat--habit-value sport dec31) 1))
+          (should (= (org-stat--habit-value sport (org-stat-test--day 12 30 2025)) 1))
+          (should (equal (org-stat--habit-stats sport) "2 days  2 streak")))))))
 
 (ert-deftest org-stat-habits-grid-fits-and-colors-progress ()
   (org-stat-test--with-habits
     (let ((jan1 (org-stat-test--day 1 1 2026)))
-      (should (string-match-p "✓ Habits +3" (org-stat-test--text)))
+      (should (string-match-p "✓ Habits +4" (org-stat-test--text)))
       (should (equal (org-stat-test--habit-cell "Words" jan1) "3"))
       (should (string-search "3 / 5" (get-text-property (point) 'help-echo)))
       (should (equal (org-stat-test--habit-cell "Meditate" jan1) "50"))
@@ -582,7 +600,7 @@ CLOCK: [2025-12-31 Wed 23:50]--[2026-01-01 Thu 00:10] =>  0:20
       ;; Stepping back to zero removes the day's line.
       (org-stat-test--habit-cell "Words" dec30)
       (org-stat-habit-decrement)
-      (should-not (string-search "[2025-12-30" (org-stat-test--file-text)))
+      (should-not (string-search "Count 1 [2025-12-30" (org-stat-test--file-text)))
       ;; A check toggles, and its log lands in the entry's own drawer.
       (org-stat-test--habit-cell "Stretch" jan1)
       (push-button)
@@ -590,7 +608,10 @@ CLOCK: [2025-12-31 Wed 23:50]--[2026-01-01 Thu 00:10] =>  0:20
       (should (equal (org-stat-test--habit-cell "Stretch" jan1) "✓"))
       (push-button)
       (should (equal (org-stat-test--habit-cell "Stretch" jan1) "·"))
-      (should-not (buffer-modified-p (find-buffer-visiting (car org-agenda-files)))))))
+      (should-not (buffer-modified-p (find-buffer-visiting (car org-agenda-files))))
+      ;; Days done through Org's own log are not undone from the dashboard.
+      (should (equal (org-stat-test--habit-cell "Sport" (org-stat-test--day 12 31 2025)) "✓"))
+      (should-error (push-button) :type 'user-error))))
 
 (ert-deftest org-stat-habits-time-cells-clock-or-add-minutes ()
   (org-stat-test--with-habits

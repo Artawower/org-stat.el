@@ -1023,6 +1023,10 @@ Lines keep the faces Org gives them, without the user's mode hooks."
   "^[ \t]*- Count \\([0-9]+\\) \\[\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)"
   "Log line recording how many times a habit was done on a day.")
 
+(defconst org-stat--done-re
+  "^[ \t]*- \\(?:State \"DONE\"\\|CLOSING NOTE\\)[^[<\n]*[[<]\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)"
+  "Org log line of a completed repeating task, as written by Org habits.")
+
 (defconst org-stat--habit-cell 4
   "Columns of one day in the habits grid.")
 
@@ -1053,14 +1057,21 @@ running clock at NOW; other types read Count lines."
         (while (re-search-forward org-stat--count-re limit t)
           ;; Read both groups first: parsing the date clobbers the match data.
           (let ((count (string-to-number (match-string 1))) (date (match-string 2)))
-            (cl-incf (gethash (org-time-string-to-absolute date) values 0) count)))))
+            (cl-incf (gethash (org-time-string-to-absolute date) values 0) count))))
+      ;; Org habits log their completions as state changes or closing notes.
+      (when (eq type 'check)
+        (while (re-search-forward org-stat--done-re limit t)
+          (let ((day (org-time-string-to-absolute (match-string 1))))
+            (puthash day (max 1 (gethash day values 0)) values)))))
     values))
 
 (defun org-stat--habit-at-point (now)
   "Return the habit of the heading at point, or nil without a known HABIT type.
+Org habits (STYLE habit) without a HABIT property are `check' habits.
 A running clock ends at NOW."
-  (when-let* ((type (car (memq (intern (downcase (or (org-entry-get nil "HABIT") "")))
-                               '(time count check)))))
+  (when-let* ((type (or (car (memq (intern (downcase (or (org-entry-get nil "HABIT") "")))
+                                   '(time count check)))
+                        (and (equal (org-entry-get nil "STYLE") "habit") 'check))))
     (make-org-stat-habit
      :marker (point-marker) :type type
      :title (substring-no-properties (org-get-heading t t t t))
@@ -1069,15 +1080,19 @@ A running clock ends at NOW."
      :values (org-stat--habit-values type now))))
 
 (defun org-stat--habits ()
-  "Return the headings of the agenda files with a HABIT property."
+  "Return the headings of the agenda files with a HABIT or STYLE habit property."
   (let ((now (org-stat--minutes (current-time))) habits)
     (dolist (file (org-stat--files))
       (with-current-buffer (org-get-agenda-file-buffer file)
         (org-with-wide-buffer
          (goto-char (point-min))
-         (while (re-search-forward "^[ \t]*:HABIT:" nil t)
-           (when-let* ((habit (save-excursion (org-back-to-heading t) (org-stat--habit-at-point now))))
-             (push habit habits))))))
+         (while (re-search-forward "^[ \t]*:\\(?:HABIT\\|STYLE\\):" nil t)
+           (unless (org-before-first-heading-p)
+             (org-back-to-heading t)
+             (when-let* ((habit (org-stat--habit-at-point now)))
+               (push habit habits))
+             ;; One habit per heading, even with both properties.
+             (goto-char (org-stat--entry-end)))))))
     (nreverse habits)))
 
 (defun org-stat--habit-value (habit day)
@@ -1160,18 +1175,21 @@ An unfinished today does not break the streak."
                (insert "  " (org-stat--muted (string-pad stat stats-width nil t)) "\n")))))
 
 (defun org-stat--set-count (day count)
-  "Log COUNT for absolute DAY in the entry at point, removing the line at zero."
+  "Log COUNT for absolute DAY in the entry at point, removing the line at zero.
+Return non-nil when the log changed."
   (save-excursion
     (let ((limit (org-stat--entry-end))
           (date (org-stat--date day "%Y-%m-%d")))
       (if (re-search-forward (concat "^[ \t]*- Count [0-9]+ \\[" date "[^]\n]*\\].*\n?") limit t)
-          (replace-match (if (> count 0)
-                             (format "- Count %d %s\n" count (org-stat--date day "[%Y-%m-%d %a]"))
-                           "")
-                         t t)
+          (progn (replace-match (if (> count 0)
+                                    (format "- Count %d %s\n" count (org-stat--date day "[%Y-%m-%d %a]"))
+                                  "")
+                                t t)
+                 t)
         (when (> count 0)
           (goto-char (org-log-beginning t))
-          (insert (format "- Count %d %s\n" count (org-stat--date day "[%Y-%m-%d %a]"))))))))
+          (insert (format "- Count %d %s\n" count (org-stat--date day "[%Y-%m-%d %a]")))
+          t)))))
 
 (defun org-stat--add-minutes (day minutes)
   "Log MINUTES on absolute DAY as a closed clock in the entry at point."
@@ -1210,7 +1228,8 @@ today or take minutes for other days."
        (pcase (org-stat-habit-type habit)
          ('time (if (> delta 0) (org-stat--habit-time habit day)
                   (user-error "Remove clocked time by editing its CLOCK line")))
-         ('check (org-stat--set-count day (if (> value 0) 0 1)))
+         ('check (unless (org-stat--set-count day (if (> value 0) 0 1))
+                   (user-error "Done in the Org log; edit the entry to undo it")))
          (_ (org-stat--set-count day (max 0 (+ value delta))))))
       (when (and org-stat-save-habits buffer-file-name) (save-buffer))))
   (org-stat-refresh))
