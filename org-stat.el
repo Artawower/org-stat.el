@@ -122,8 +122,8 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   :type 'string)
 
 (defcustom org-stat-show-hints t
-  "Show the keyboard hints below the tabs."
-  :type 'boolean)
+  "Whether new dashboards show the keyboard hints; toggle them with ?."
+  :type '(choice (const :tag "Show" t) (const :tag "Hide" nil)))
 
 (defcustom org-stat-header-slots
   '(:left org-stat-header-period :middle org-stat-header-filter :right org-stat-header-total)
@@ -188,6 +188,8 @@ note widget and `org-stat-daily-note'."
   "Header badges while an Org clock runs.")
 (defface org-stat-badge-muted '((t :inherit org-stat-muted :inverse-video t))
   "Header badges for secondary information.")
+(defface org-stat-key '((t :inherit org-stat-label :weight bold))
+  "Keys in the keyboard hints.")
 
 (defconst org-stat--untagged "[untagged]"
   "Category of tasks without tags.")
@@ -195,13 +197,16 @@ note widget and `org-stat-daily-note'."
   '((org-stat-show-day   . "day")      (org-stat-show-week  . "week")
     (org-stat-show-month . "month")    (org-stat-show-year  . "year")
     (org-stat-show-range . "range")    (org-stat-previous   . "prev")
-    (org-stat-next       . "next")     (org-stat-filter-tag . "tag")
+    (org-stat-next       . "next")     (org-stat-filter-tag . "filter")
     (org-stat-goto-clock . "clock")    (org-stat-pomodoro   . "pomodoro")
     (org-stat-daily-note . "note")     (org-stat-refresh    . "refresh")
-    (org-stat-back       . "back")     (org-stat-quit       . "quit"))
+    (org-stat-back       . "back")     (org-stat-toggle-hints . "hide")
+    (org-stat-quit       . "quit"))
   "Commands shown as keyboard hints under the tabs, with their labels.")
 (defvar-local org-stat--live nil
   "Dynamic widgets on screen in buffer order, as (NAME START . END).")
+(defvar-local org-stat--hints-shown t
+  "Whether this dashboard shows its keyboard hints.")
 (defvar-local org-stat--timer nil
   "Timer that redraws dynamic widgets.")
 (defvar-local org-stat--layout nil
@@ -1104,12 +1109,27 @@ Unchanged text stays in place, so the mouse highlight does not flicker."
     ('org-stat-daily-note org-stat-daily-note-function)
     (_ t)))
 
+(defun org-stat--hint (key label)
+  "Return LABEL with KEY highlighted in place of its letter, or before LABEL."
+  (let ((index (and (= (length key) 1) (cl-search (downcase key) (downcase label)))))
+    (if index
+        (concat (org-stat--muted (substring label 0 index))
+                (org-stat--styled key 'org-stat-key)
+                (org-stat--muted (substring label (1+ index))))
+      (concat (org-stat--styled key 'org-stat-key) " " (org-stat--muted label)))))
+
 (defun org-stat--hint-strings ()
   "Return a hint for each usable command of `org-stat--hints' with a key."
   (cl-loop for (command . label) in org-stat--hints
            for key = (org-stat--key command)
            when (and key (org-stat--hint-visible-p command))
-           collect (concat (org-stat--styled key 'org-stat-label) " " (org-stat--muted label))))
+           collect (org-stat--hint key label)))
+
+(defun org-stat-toggle-hints ()
+  "Show or hide the keyboard hints."
+  (interactive)
+  (setq org-stat--hints-shown (not org-stat--hints-shown))
+  (org-stat--render))
 
 (defun org-stat--insert-hints ()
   "Insert the keyboard hints, wrapped to the dashboard width."
@@ -1198,7 +1218,7 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
     (erase-buffer)
     (org-stat--tabs)
     (org-stat--insert-tracked 'header)
-    (when org-stat-show-hints (org-stat--insert-hints))
+    (when org-stat--hints-shown (org-stat--insert-hints))
     (when (zerop (org-stat-report-total org-stat--report))
       (insert "\n" org-stat-margin (org-stat--muted "No clocks in this period.\n")))
     (mapc #'org-stat--insert-tracked (org-stat--tab-widgets))
@@ -1343,14 +1363,15 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
   "g" #'org-stat-refresh    "f" #'org-stat-filter-tag
   "x" #'org-stat-clear-tag  "o" #'org-stat-goto-clock
   "p" #'org-stat-pomodoro   "n" #'org-stat-daily-note
-  "q" #'org-stat-quit)
+  "?" #'org-stat-toggle-hints "q" #'org-stat-quit)
 
 (dotimes (i 9)
   (keymap-set org-stat-mode-map (number-to-string (1+ i)) #'org-stat-select-tab))
 
 (define-derived-mode org-stat-mode special-mode "Org Stat"
   "Browse clocked time across agenda files."
-  (setq org-stat--tab (if (<= 1 org-stat-default-tab (length org-stat-tabs)) org-stat-default-tab 1))
+  (setq org-stat--tab (if (<= 1 org-stat-default-tab (length org-stat-tabs)) org-stat-default-tab 1)
+        org-stat--hints-shown org-stat-show-hints)
   (add-hook 'kill-buffer-hook #'org-stat--stop-timer nil t)
   (add-hook 'change-major-mode-hook #'org-stat--stop-timer nil t)
   (add-hook 'window-buffer-change-functions #'org-stat--sync-timer nil t)

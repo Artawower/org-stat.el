@@ -23,6 +23,7 @@ and tag for a day, week, month, year or custom range.
 =M-x org-stat= opens today's dashboard. Reopening it keeps the tab, tag filter and kind of period, moved to today; a custom range keeps its dates.
 
 Hints under the tabs follow =org-stat-mode-map=, so rebound keys show up there.
+Press =?= to hide or show them; =org-stat-show-hints= sets the initial state.
 Only =org-agenda-files= are scanned; set =org-stat-directory= to narrow them.
 
 ** Daily notes

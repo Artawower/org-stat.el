@@ -246,13 +246,18 @@ CLOCK: [2026-01-03 Sat 08:00]
       (keymap-set org-stat-mode-map "w" nil)
       (cl-letf (((symbol-function 'org-clocking-p) #'ignore))
         (let ((hints (mapcar #'substring-no-properties (org-stat--hint-strings))))
-          (should (member "W week" hints))
+          ;; The key replaces its letter in the label, or precedes a label without it.
+          (let ((week (car (member "Week" (org-stat--hint-strings)))))
+            (should (eq (get-text-property 0 'face week) 'org-stat-key))
+            (should (eq (get-text-property 1 'face week) 'org-stat-muted)))
+          (should (member "Week" hints))
           (should (member "[ prev" hints))
-          (should-not (member "w week" hints))
-          (dolist (hidden '("b back" "o clock" "n note"))
+          (should (member "g refresh" hints))
+          (should-not (member "week" hints))
+          (dolist (hidden '("back" "clock" "note"))
             (should-not (member hidden hints))))
         (setq org-stat--back (cons 1 org-stat--view))
-        (should (member "b back" (mapcar #'substring-no-properties (org-stat--hint-strings))))))))
+        (should (member "back" (mapcar #'substring-no-properties (org-stat--hint-strings))))))))
 
 (ert-deftest org-stat-total-aligns-right ()
   (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
@@ -283,6 +288,13 @@ CLOCK: [2026-01-03 Sat 08:00]
       (cl-letf (((symbol-function 'org-clocking-p) (lambda () t)))
         (should (eq (get-text-property 1 'face (org-stat-badge "X" 'active)) 'org-stat-badge-active))))))
 
+(ert-deftest org-stat-question-mark-toggles-hints ()
+  (let ((org-stat-show-hints nil))
+    (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
+      (should-not (string-search "quit" (org-stat-test--text)))
+      (org-stat-toggle-hints)
+      (should (string-search "quit" (org-stat-test--text)))
+      (should (eq (keymap-lookup org-stat-mode-map "?") #'org-stat-toggle-hints)))))
 
 (defun org-stat--right-edge-for-test ()
   "Return the right edge of the dashboard as laid out by the last render."
