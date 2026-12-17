@@ -5,7 +5,7 @@
 ;; Author: Artur Yaroshenko <artawower@protonmail.com>
 ;; URL: https://github.com/artawower/org-stat.el
 ;; Package-Requires: ((emacs "29.1") (org "9.6"))
-;; Version: 0.1.0
+;; Version: 0.1.1
 ;; Keywords: calendar, outlines
 
 ;; This program is free software; you can redistribute it and/or modify
