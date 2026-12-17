@@ -326,7 +326,7 @@ CLOCK: [2026-01-03 Sat 08:00]
 
 (ert-deftest org-stat-note-shows-the-day-note ()
   (let* ((note (make-temp-file "org-stat-note" nil ".org"
-                               ":PROPERTIES:\n:ID: x\n:END:\n#+TITLE: Day\n\n* Plan\nShip it\n"))
+                               ":PROPERTIES:\n:ID: x\n:END:\n#+TITLE: Day\n\n* Plan\nShip [[https://example.org][it]]\n"))
          (days nil)
          (org-stat-daily-note-function (lambda (time) (push time days) note)))
     (unwind-protect
@@ -334,6 +334,12 @@ CLOCK: [2026-01-03 Sat 08:00]
           (let ((text (org-stat-test--text)))
             (should (string-search "✎  Note" text))
             (should (string-match-p "^ *\\* Plan\n *Ship it$" text))
+            ;; Lines keep Org faces: headings and links look as they do in the note.
+            (goto-char (point-min))
+            (search-forward "* Plan")
+            (should (memq 'org-level-1 (ensure-list (get-text-property (1- (point)) 'face))))
+            (search-forward "Ship it")
+            (should (memq 'org-link (ensure-list (get-text-property (1- (point)) 'face))))
             (should-not (string-search "#+TITLE" text))
             (should-not (string-search ":ID:" text)))
           (should (equal (car days) (* 60 (org-stat--midnight (org-stat-test--day 1 1 2026)))))

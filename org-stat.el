@@ -814,15 +814,27 @@ Days are colored by SCALE when DAYS include them."
   (when org-stat-daily-note-function
     (funcall org-stat-daily-note-function (* 60 (org-stat--midnight day)))))
 
+(defun org-stat--visible-line ()
+  "Return the current line without text that Org hides, such as link targets."
+  (let ((pos (pos-bol)) (end (pos-eol)) parts)
+    (while (< pos end)
+      (let ((next (next-single-char-property-change pos 'invisible nil end)))
+        (unless (invisible-p pos) (push (buffer-substring pos next) parts))
+        (setq pos next)))
+    (string-trim-right (apply #'concat (nreverse parts)))))
+
 (defun org-stat--note-lines (file)
-  "Return the first `org-stat-note-lines' lines of FILE with content."
+  "Return the first `org-stat-note-lines' lines of FILE with content.
+Lines keep the faces Org gives them, without the user's mode hooks."
   (with-temp-buffer
     (insert-file-contents file)
+    (let ((org-startup-folded nil)) (delay-mode-hooks (org-mode)))
+    (font-lock-ensure)
     (let (lines)
       (while (and (not (eobp)) (< (length lines) org-stat-note-lines))
-        (let ((line (string-trim-right (buffer-substring-no-properties (pos-bol) (pos-eol)))))
+        (let ((line (org-stat--visible-line)))
           (unless (or (string-empty-p line) (string-match-p "\\`\\(#\\+\\|:[[:alnum:]_-]+:\\)" line))
-            (push (if (string-prefix-p "*" line) (org-stat--styled line 'org-stat-heading) line) lines)))
+            (push line lines)))
         (forward-line))
       (nreverse lines))))
 
