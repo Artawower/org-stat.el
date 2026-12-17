@@ -472,14 +472,28 @@ Open clocks of the running task end at NOW."
             (concat "\n" org-stat-margin))
           text))
 
-(defun org-stat-insert-heading (widget &optional detail count)
-  "Insert the icon and title of WIDGET with COUNT beside it, then DETAIL text."
+(defun org-stat--label (widget)
+  "Return the icon and title of WIDGET, or nil when it has no icon."
   (let ((properties (alist-get widget org-stat--widgets)))
-    (insert "\n" org-stat-margin
-            (org-stat-badge (concat (plist-get properties :icon) "  " (plist-get properties :title)))
-            (if count (format " %s" count) ""))
-    (when detail (org-stat--insert-beside "    " detail))
-    (insert "\n\n")))
+    (when (plist-get properties :icon)
+      (concat (plist-get properties :icon) " " (plist-get properties :title)))))
+
+(defun org-stat--badge-width ()
+  "Return the width shared by the left badges of the selected tab."
+  (apply #'max (string-width "RANGE")
+         (mapcar (lambda (widget) (string-width (or (org-stat--label widget) "")))
+                 (org-stat--tab-widgets))))
+
+(defun org-stat--left-badge (text)
+  "Return TEXT as a badge as wide as the other left badges."
+  (org-stat-badge (string-pad text (org-stat--badge-width))))
+
+(defun org-stat-insert-heading (widget &optional detail count)
+  "Insert the badge of WIDGET with COUNT beside it and DETAIL at the right edge."
+  (insert "\n" org-stat-margin (org-stat--left-badge (org-stat--label widget))
+          (if count (format " %s" count) ""))
+  (when detail (org-stat--insert-right detail))
+  (insert "\n\n"))
 
 (defun org-stat--tab-widgets (&optional tab)
   "Return the widget names of TAB, defaulting to the selected tab."
@@ -956,13 +970,12 @@ Lines keep the faces Org gives them, without the user's mode hooks."
 (defun org-stat--tasks (report)
   "Insert the clocked tasks of REPORT, longest first."
   (when-let* ((rows (org-stat-report-tasks report)))
-    (org-stat-insert-heading 'tasks nil (length rows))
     (let ((overlap (- (cl-loop for row in rows sum (org-stat-task-minutes row))
                       (org-stat-report-total report))))
-      (when (> overlap 0)
-        (insert org-stat-margin
-                (org-stat--muted (format "Overlap counted once in total: %s\n\n"
-                                         (org-stat--duration overlap))))))
+      (org-stat-insert-heading 'tasks (when (> overlap 0)
+                                        (org-stat--muted (format "%s overlap counted once"
+                                                                 (org-stat--duration overlap))))
+                               (length rows)))
     (dolist (row rows) (org-stat--task-row row))))
 
 (defvar org-pomodoro-state)
@@ -1177,9 +1190,14 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
 (defun org-stat-header-period (_report)
   "Return the shown period as a badge followed by its dates."
   (pcase-let ((`(,unit ,start ,end) org-stat--view))
-    (concat (org-stat-badge (upcase (symbol-name unit))) " "
-            (when (eq unit 'day) (org-stat--date start "%A ")) (org-stat--date start)
-            (when (> (- end start) 1) (concat (org-stat--muted "  →  ") (org-stat--date (1- end)))))))
+    (let* ((label (upcase (symbol-name unit)))
+           (dates (concat " " (when (eq unit 'day) (org-stat--date start "%A ")) (org-stat--date start)
+                          (when (> (- end start) 1)
+                            (concat (org-stat--muted "  →  ") (org-stat--date (1- end))))))
+           (aligned (concat (org-stat--left-badge label) dates)))
+      ;; Narrow windows drop the alignment rather than overflow.
+      (if (<= (string-width aligned) org-stat-content-width) aligned
+        (concat (org-stat-badge label) dates)))))
 
 (defun org-stat-header-filter (_report)
   "Return the active tag filter as a badge that clears it, or nil."

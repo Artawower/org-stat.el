@@ -150,14 +150,14 @@ CLOCK: [2026-01-03 Sat 08:00]
 (ert-deftest org-stat-dashboard-opens-today-with-every-builtin-widget ()
   (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
     (let ((text (org-stat-test--text)))
-      (should (string-search " DAY  Thursday 01 Jan 2026" text))
+      (should (string-match-p " DAY +Thursday 01 Jan 2026" text))
       (should (string-search "Total  3:00 " text))
-      (dolist (heading '("◷  Timeline" "◆  Tasks" "#  Tags" "09:00 ━ 11:00" "Task A" "#work"))
+      (dolist (heading '("◷ Timeline" "◆ Tasks" "# Tags" "09:00 ━ 11:00" "Task A" "#work"))
         (should (string-search heading text)))
       ;; A single day has no heatmap beside other widgets, only on its own tab.
-      (should-not (string-search "▦  Heatmap" text))
+      (should-not (string-match-p "▦ Heatmap +less" text))
       (org-stat-select-tab 2)
-      (should (string-search "▦  Heatmap" (org-stat-test--text)))
+      (should (string-match-p "▦ Heatmap +less" (org-stat-test--text)))
       (should-not (string-search "Task A" (org-stat-test--text))))))
 
 (ert-deftest org-stat-dashboard-fits-window-width ()
@@ -272,23 +272,27 @@ CLOCK: [2026-01-03 Sat 08:00]
     (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 100)))
       (org-stat-filter-tag "home")
       (goto-char (point-min))
-      (search-forward " DAY ")
+      (search-forward " DAY")
       (should (eq (get-text-property (1- (point)) 'face) 'org-stat-badge))
       (let ((line (buffer-substring-no-properties (pos-bol) (pos-eol))))
         ;; The filter sits in the middle, between the period and the total.
         (should (string-match-p "DAY .*  #home  ×  x  .*Total  1:00 $" line)))
       ;; Text beside badges, like the date, has no background of its own.
-      (should-not (get-text-property (1+ (point)) 'face))
+      (search-forward "Thursday")
+      (should-not (get-text-property (1- (point)) 'face))
       (search-forward "#home")
       (should (eq (get-text-property (point) 'face) 'org-stat-badge-muted))
       (push-button (point))
       (should-not org-stat--filter)
       ;; Widget headings are badges too.
-      (search-forward "◆  Tasks")
-      (should (eq (get-text-property (1- (point)) 'face) 'org-stat-badge))
-      ;; Tasks and tags show their count beside the title.
-      (should (looking-at "  2\n"))
-      (search-forward "#  Tags  2  ")
+      ;; Tasks and tags show their count beside the title and their detail at the right edge.
+      (re-search-forward "◆ Tasks +2 +0:30 overlap counted once$")
+      (should (eq (get-text-property (match-beginning 0) 'face) 'org-stat-badge))
+      (should (= (current-column) (org-stat--right-edge-for-test)))
+      (re-search-forward "# Tags +2 +Shared time counts once per tag\n")
+      ;; Left badges share one width, so the text after them starts in one column.
+      (should (= (string-width (org-stat--left-badge "DAY"))
+                 (string-width (org-stat--left-badge (org-stat--label 'tags)))))
       (let ((org-stat-badges nil)
             (org-stat-header-slots '(:left nil :middle nil :right (lambda (_) "RIGHT"))))
         (org-stat--render)
@@ -332,7 +336,7 @@ CLOCK: [2026-01-03 Sat 08:00]
     (unwind-protect
         (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
           (let ((text (org-stat-test--text)))
-            (should (string-search "✎  Note" text))
+            (should (string-search "✎ Note" text))
             (should (string-match-p "^ *\\* Plan\n *Ship it$" text))
             ;; Lines keep Org faces: headings and links look as they do in the note.
             (goto-char (point-min))
