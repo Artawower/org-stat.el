@@ -150,8 +150,8 @@ CLOCK: [2026-01-03 Sat 08:00]
 (ert-deftest org-stat-dashboard-opens-today-with-every-builtin-widget ()
   (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
     (let ((text (org-stat-test--text)))
-      (should (string-search "Day   01 Jan 2026" text))
-      (should (string-search "Total 3:00" text))
+      (should (string-search " DAY   01 Jan 2026" text))
+      (should (string-search "Total  3:00 " text))
       (dolist (heading '("◷  Timeline" "◆  Tasks" "#  Tags" "09:00 ━ 11:00" "Task A" "#work"))
         (should (string-search heading text)))
       ;; A single day has no heatmap beside other widgets, only on its own tab.
@@ -259,8 +259,30 @@ CLOCK: [2026-01-03 Sat 08:00]
     (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 100)))
       (org-stat--render)
       (goto-char (point-min))
-      (search-forward "Total 3:00")
+      (search-forward "Total  3:00 ")
       (should (= (current-column) (org-stat--right-edge-for-test))))))
+
+(ert-deftest org-stat-header-slots-and-badges ()
+  (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
+    (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 100)))
+      (org-stat-filter-tag "home")
+      (goto-char (point-min))
+      (search-forward " DAY ")
+      (should (eq (get-text-property (1- (point)) 'face) 'org-stat-badge))
+      (let ((line (buffer-substring-no-properties (pos-bol) (pos-eol))))
+        ;; The filter sits in the middle, between the period and the total.
+        (should (string-match-p "DAY .*  #home  ×  x  .*Total  1:00 $" line)))
+      (let ((org-stat-header-badges nil)
+            (org-stat-header-slots '(:left nil :middle nil :right (lambda (_) "RIGHT"))))
+        (org-stat--render)
+        (goto-char (point-min))
+        (search-forward "RIGHT")
+        (should (= (current-column) (org-stat--right-edge-for-test)))
+        (should-not (string-search "DAY" (org-stat-test--text)))
+        (should (equal (org-stat-badge "X") "X")))
+      (cl-letf (((symbol-function 'org-clocking-p) (lambda () t)))
+        (should (eq (get-text-property 1 'face (org-stat-badge "X" 'active)) 'org-stat-badge-active))))))
+
 
 (defun org-stat--right-edge-for-test ()
   "Return the right edge of the dashboard as laid out by the last render."

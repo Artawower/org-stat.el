@@ -38,6 +38,21 @@ org-roam style =daily/<id>-YYYY_MM_DD.org= files:
                                 org-directory)))))
 #+END_SRC
 
+* Header
+The line under the tabs has three slots, filled by functions that receive the
+report: =:left= (period), =:middle= (tag filter) and =:right= (total).
+=org-stat-badge= draws a boxed label whose state picks its face: nil
+(=org-stat-badge=), =active= (=org-stat-badge-active=), =muted= or any face.
+Set =org-stat-header-badges= to nil for plain bold labels. The header redraws
+every second, so badges follow the running clock.
+
+#+BEGIN_SRC emacs-lisp
+(setq org-stat-header-slots
+      '(:left org-stat-header-period
+        :middle (lambda (_) (when (org-clocking-p) (org-stat-badge org-clock-heading 'active)))
+        :right org-stat-header-total))
+#+END_SRC
+
 * Custom widgets
 Each tab in =org-stat-tabs= lists widgets top to bottom. Register your own
 with =org-stat-define-widget=; its =:render= function receives the report and

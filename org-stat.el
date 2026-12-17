@@ -125,6 +125,19 @@ Colors interpolate between the `org-stat-empty' and `org-stat-hot' faces."
   "Show the keyboard hints below the tabs."
   :type 'boolean)
 
+(defcustom org-stat-header-slots
+  '(:left org-stat-header-period :middle org-stat-header-filter :right org-stat-header-total)
+  "Functions that fill the header line, aligned left, centered and right.
+Each receives the `org-stat-report' and returns a string, or nil to
+leave its slot empty.  `org-stat-badge' formats boxed labels."
+  :type '(list (const :left) (choice (const :tag "Empty" nil) function)
+               (const :middle) (choice (const :tag "Empty" nil) function)
+               (const :right) (choice (const :tag "Empty" nil) function)))
+
+(defcustom org-stat-header-badges t
+  "Draw badges as filled boxes, or as plain bold text when nil."
+  :type 'boolean)
+
 (defcustom org-stat-task-label-width 24
   "Maximum width of task titles beside the task timeline."
   :type 'natnum)
@@ -169,6 +182,12 @@ note widget and `org-stat-daily-note'."
   "Today in the month calendars.")
 (defface org-stat-hover '((t :inherit highlight))
   "Days and months under the mouse.")
+(defface org-stat-badge '((t :inherit org-stat-heading :inverse-video t))
+  "Header badges in their default state.")
+(defface org-stat-badge-active '((t :inherit org-stat-active :weight bold :inverse-video t))
+  "Header badges while an Org clock runs.")
+(defface org-stat-badge-muted '((t :inherit org-stat-muted :inverse-video t))
+  "Header badges for secondary information.")
 
 (defconst org-stat--untagged "[untagged]"
   "Category of tasks without tags.")
@@ -834,12 +853,16 @@ Days are colored by SCALE when DAYS include them."
   (let ((tag (button-get button 'org-stat-tag)))
     (org-stat-filter-tag (unless (equal tag org-stat--filter) tag))))
 
+(defun org-stat--tag-text (tag)
+  "Return TAG as a button that toggles the tag filter."
+  (let ((active (equal tag org-stat--filter)))
+    (make-text-button (concat "#" tag) nil 'org-stat-tag tag 'action #'org-stat--tag-button
+                      'face (if active 'org-stat-selected 'org-stat-tag) 'mouse-face 'org-stat-hover
+                      'help-echo (if active "Clear tag filter" "Filter dashboard by tag"))))
+
 (defun org-stat--tag-link (tag)
   "Insert TAG as a button that toggles the tag filter."
-  (let ((active (equal tag org-stat--filter)))
-    (insert-text-button (concat "#" tag) 'org-stat-tag tag 'action #'org-stat--tag-button
-                        'face (if active 'org-stat-selected 'org-stat-tag)
-                        'help-echo (if active "Clear tag filter" "Filter dashboard by tag"))))
+  (insert (org-stat--tag-text tag)))
 
 (defun org-stat--duration-column (minutes)
   "Insert MINUTES as the leading duration column of a row."
@@ -1007,13 +1030,17 @@ Days are colored by SCALE when DAYS include them."
                    "\n"))))
 
 (defun org-stat--redraw (name start end)
-  "Replace widget NAME between START and END, keeping point; return the new end."
+  "Replace widget NAME between START and END, keeping point; return the new end.
+Unchanged text stays in place, so the mouse highlight does not flicker."
   (let ((offset (and (<= start (point) end) (- (point) start))))
     (save-excursion
-      (goto-char start)
-      (delete-region start end)
+      (goto-char end)
       (org-stat--insert-widget name)
-      (setq end (point)))
+      (let ((size (- (point) end)))
+        (if (equal-including-properties (buffer-substring end (point)) (buffer-substring start end))
+            (progn (delete-region end (point)) (setq offset nil))
+          (delete-region start end)
+          (setq end (+ start size)))))
     (when offset (goto-char (min (+ start offset) end)))
     end))
 
@@ -1098,21 +1125,51 @@ Days are colored by SCALE when DAYS include them."
     (indent-to (max column (length org-stat-margin)))
     (insert text)))
 
-(defun org-stat--header (total)
-  "Insert the period, its TOTAL minutes, the tag filter and hints."
+(defun org-stat-badge (text &optional state)
+  "Return TEXT as a header badge in STATE.
+STATE is nil, `active', `muted' or a face.  Badges are boxes unless
+`org-stat-header-badges' is nil."
+  (let ((face (pcase state
+                ('nil 'org-stat-badge) ('active 'org-stat-badge-active)
+                ('muted 'org-stat-badge-muted) (_ state))))
+    (if org-stat-header-badges
+        (org-stat--styled (concat " " text " ") face)
+      (org-stat--styled text (list :inherit face :inverse-video nil :weight 'bold)))))
+
+(defun org-stat-header-period (_report)
+  "Return the shown period as a badge followed by its dates."
   (pcase-let ((`(,unit ,start ,end) org-stat--view))
-    (insert org-stat-margin (org-stat--styled (capitalize (symbol-name unit)) 'org-stat-heading)
-            "   " (org-stat--date start))
-    (when (> (- end start) 1) (insert (org-stat--muted "  →  ") (org-stat--date (1- end))))
-    (org-stat--insert-right (org-stat--styled (concat "Total " (org-stat--duration total))
-                                              'org-stat-duration))
-    (insert "\n")
-    (when org-stat--filter
-      (insert org-stat-margin)
-      (org-stat--tag-link org-stat--filter)
-      (insert (org-stat--muted (format "  ×  %s / RET to clear\n"
-                                       (or (org-stat--key #'org-stat-clear-tag) "RET")))))
-    (when org-stat-show-hints (org-stat--insert-hints))))
+    (concat (org-stat-badge (upcase (symbol-name unit))) "  " (org-stat--date start)
+            (when (> (- end start) 1) (concat (org-stat--muted "  →  ") (org-stat--date (1- end)))))))
+
+(defun org-stat-header-filter (_report)
+  "Return the active tag filter as a button that clears it, or nil."
+  (when org-stat--filter
+    (concat (org-stat--tag-text org-stat--filter)
+            (org-stat--muted (format "  ×  %s" (or (org-stat--key #'org-stat-clear-tag) "RET"))))))
+
+(defun org-stat-header-total (report)
+  "Return the total of REPORT as a badge, active while an Org clock runs."
+  (concat (org-stat--muted "Total ")
+          (org-stat-badge (org-stat--duration (org-stat-report-total report))
+                          (when (org-clocking-p) 'active))))
+
+(defun org-stat--slot (name report)
+  "Return the text of header slot NAME for REPORT, or nil."
+  (when-let* ((fn (plist-get org-stat-header-slots name))) (funcall fn report)))
+
+(defun org-stat--header (report)
+  "Insert the header slots for REPORT on one line, wrapping what does not fit."
+  (let ((middle (org-stat--slot :middle report))
+        (right (org-stat--slot :right report)))
+    (insert org-stat-margin (or (org-stat--slot :left report) ""))
+    (when middle
+      (let ((column (+ (length org-stat-margin)
+                       (/ (- org-stat-content-width (string-width middle)) 2))))
+        (if (< (+ (current-column) 2) column) (indent-to column) (insert "\n" org-stat-margin))
+        (insert middle)))
+    (when right (org-stat--insert-right right))
+    (insert "\n")))
 
 (defun org-stat--resize (window)
   "Redraw for the new width of WINDOW, staying on the same line."
@@ -1121,15 +1178,12 @@ Days are colored by SCALE when DAYS include them."
       (org-stat--render window)
       (forward-line (1- line)))))
 
-(defun org-stat--insert-widgets ()
-  "Insert the widgets of the selected tab, tracking dynamic ones."
-  (setq org-stat--live nil)
-  (dolist (name (org-stat--tab-widgets))
-    (let ((start (point)))
-      (org-stat--insert-widget name)
-      (when (plist-get (alist-get name org-stat--widgets) :dynamic)
-        (push (cons name (cons start (point))) org-stat--live))))
-  (setq org-stat--live (nreverse org-stat--live)))
+(defun org-stat--insert-tracked (name)
+  "Insert widget NAME, remembering its region when it is dynamic."
+  (let ((start (point)))
+    (org-stat--insert-widget name)
+    (when (plist-get (alist-get name org-stat--widgets) :dynamic)
+      (setq org-stat--live (append org-stat--live (list (cons name (cons start (point)))))))))
 
 (defun org-stat--render (&optional window)
   "Redraw the dashboard to fit WINDOW."
@@ -1138,14 +1192,16 @@ Days are colored by SCALE when DAYS include them."
          (available (- org-stat--window-width (min space (* 2 org-stat-padding))))
          (org-stat-content-width (min available (or org-stat-width available)))
          (org-stat-margin (make-string (/ (- org-stat--window-width org-stat-content-width) 2) ?\s))
-         (total (org-stat-report-total org-stat--report))
          (inhibit-read-only t))
-    (setq org-stat--layout (cons org-stat-content-width org-stat-margin))
+    (setq org-stat--layout (cons org-stat-content-width org-stat-margin)
+          org-stat--live nil)
     (erase-buffer)
     (org-stat--tabs)
-    (org-stat--header total)
-    (when (zerop total) (insert "\n" org-stat-margin (org-stat--muted "No clocks in this period.\n")))
-    (org-stat--insert-widgets)
+    (org-stat--insert-tracked 'header)
+    (when org-stat-show-hints (org-stat--insert-hints))
+    (when (zerop (org-stat-report-total org-stat--report))
+      (insert "\n" org-stat-margin (org-stat--muted "No clocks in this period.\n")))
+    (mapc #'org-stat--insert-tracked (org-stat--tab-widgets))
     (org-stat--sync-timer)
     (goto-char (point-min))))
 
@@ -1274,6 +1330,8 @@ Days are colored by SCALE when DAYS include them."
   :title "Tasks" :icon "◆" :render #'org-stat--tasks)
 (org-stat-define-widget 'tags
   :title "Tags" :icon "#" :render #'org-stat--tags)
+(org-stat-define-widget 'header
+  :title "Header" :render #'org-stat--header :dynamic t)
 
 (defvar-keymap org-stat-mode-map
   :parent special-mode-map
