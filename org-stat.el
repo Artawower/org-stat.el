@@ -194,6 +194,8 @@ It receives the time of local midnight starting the day.  Without it,
   "Header badges while an Org clock runs.")
 (defface org-stat-badge-muted '((t :inherit org-stat-muted :inverse-video t))
   "Header badges for secondary information.")
+(defface org-stat-badge-header '((t :inherit default :weight bold :inverse-video t))
+  "Badges of the dashboard header, set apart from widget headings.")
 (defface org-stat-key '((t :inherit org-stat-heading))
   "Keys in the keyboard hints.")
 
@@ -490,9 +492,9 @@ The spaces carry no properties, so they never extend a badge or button."
          (mapcar (lambda (widget) (string-width (or (org-stat--label widget) "")))
                  (org-stat--tab-widgets))))
 
-(defun org-stat--left-badge (text)
-  "Return TEXT as a badge as wide as the other left badges."
-  (org-stat-badge (string-pad text (org-stat--badge-width))))
+(defun org-stat--left-badge (text &optional state)
+  "Return TEXT as a badge in STATE as wide as the other left badges."
+  (org-stat-badge (string-pad text (org-stat--badge-width)) state))
 
 (defun org-stat-insert-heading (widget &optional detail count)
   "Insert the badge of WIDGET with COUNT beside it and DETAIL at the right edge."
@@ -500,11 +502,24 @@ The spaces carry no properties, so they never extend a badge or button."
          (badge (org-stat--left-badge (org-stat--label widget))))
     (when help
       (put-text-property 0 (length badge) 'help-echo (if (functionp help) (funcall help) help) badge))
-    (insert "\n" org-stat-margin badge
-            ;; The count sits against the badge, as a quieter badge of its own.
-            (if count (concat (unless org-stat-badges " ") (org-stat-badge (format "%s" count) 'muted)) "")))
-  (when detail (org-stat--insert-right detail))
-  (insert "\n\n"))
+    (insert "\n")
+    ;; The count sits against the badge, as a quieter badge of its own.
+    (org-stat--insert-line (concat badge (when count (concat (unless org-stat-badges " ")
+                                                             (org-stat-badge (format "%s" count) 'muted))))
+                           nil detail)
+    (insert "\n")))
+
+(defun org-stat--insert-line (left &optional middle right)
+  "Insert LEFT, MIDDLE centered and RIGHT flush right on one line.
+Parts that do not fit wrap to the next line.  Headings and the dashboard
+header share this layout."
+  (insert org-stat-margin (or left ""))
+  (when middle
+    (let ((column (+ (length org-stat-margin) (/ (- org-stat-content-width (string-width middle)) 2))))
+      (if (< (+ (current-column) 2) column) (org-stat--indent-to column) (insert "\n" org-stat-margin))
+      (insert middle)))
+  (when right (org-stat--insert-right right))
+  (insert "\n"))
 
 (defun org-stat--tab-widgets (&optional tab)
   "Return the widget names of TAB, defaulting to the selected tab."
@@ -1153,7 +1168,7 @@ Unchanged text stays in place, so the mouse highlight does not flicker."
            (unless (or selected (not org-stat--hints-shown))
              (add-face-text-property 1 2 'org-stat-label nil text))
            (insert text))
-  (insert "\n\n"))
+  (insert "\n"))
 
 (defun org-stat--hint-visible-p (command)
   "Return non-nil if COMMAND can act in the current dashboard."
@@ -1202,11 +1217,11 @@ Unchanged text stays in place, so the mouse highlight does not flicker."
 
 (defun org-stat-badge (text &optional state)
   "Return TEXT as a header badge in STATE.
-STATE is nil, `active', `muted' or a face.  Badges are boxes unless
-`org-stat-badges' is nil."
+STATE is nil, `active', `muted', `header' or a face.  Badges are boxes
+unless `org-stat-badges' is nil."
   (let ((face (pcase state
                 ('nil 'org-stat-badge) ('active 'org-stat-badge-active)
-                ('muted 'org-stat-badge-muted) (_ state))))
+                ('muted 'org-stat-badge-muted) ('header 'org-stat-badge-header) (_ state))))
     (if org-stat-badges
         (org-stat--styled (concat " " text " ") face)
       (org-stat--styled text (list :inherit face :inverse-video nil :weight 'bold)))))
@@ -1218,10 +1233,11 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
            (dates (concat " " (when (eq unit 'day) (org-stat--date start "%A ")) (org-stat--date start)
                           (when (> (- end start) 1)
                             (concat (org-stat--muted "  →  ") (org-stat--date (1- end))))))
-           (aligned (concat (org-stat--left-badge label) dates)))
+           (aligned (progn (add-face-text-property 0 (length dates) 'bold t dates)
+                           (concat (org-stat--left-badge label 'header) dates))))
       ;; Narrow windows drop the alignment rather than overflow.
       (if (<= (string-width aligned) org-stat-content-width) aligned
-        (concat (org-stat-badge label) dates)))))
+        (concat (org-stat-badge label 'header) dates)))))
 
 (defun org-stat-header-filter (_report)
   "Return the active tag filter as a badge that clears it, or nil."
@@ -1237,7 +1253,7 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
   "Return the total of REPORT as a badge, active while an Org clock runs."
   (concat (org-stat--muted "Total ")
           (org-stat-badge (org-stat--duration (org-stat-report-total report))
-                          (when (org-clocking-p) 'active))))
+                          (if (org-clocking-p) 'active 'header))))
 
 (defun org-stat--slot (name report)
   "Return the text of header slot NAME for REPORT, or nil."
@@ -1245,16 +1261,8 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
 
 (defun org-stat--header (report)
   "Insert the header slots for REPORT on one line, wrapping what does not fit."
-  (let ((middle (org-stat--slot :middle report))
-        (right (org-stat--slot :right report)))
-    (insert org-stat-margin (or (org-stat--slot :left report) ""))
-    (when middle
-      (let ((column (+ (length org-stat-margin)
-                       (/ (- org-stat-content-width (string-width middle)) 2))))
-        (if (< (+ (current-column) 2) column) (org-stat--indent-to column) (insert "\n" org-stat-margin))
-        (insert middle)))
-    (when right (org-stat--insert-right right))
-    (insert "\n")))
+  (org-stat--insert-line (org-stat--slot :left report) (org-stat--slot :middle report)
+                         (org-stat--slot :right report)))
 
 (defun org-stat--resize (window)
   "Redraw for the new width of WINDOW, staying on the same line."
@@ -1281,8 +1289,10 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
     (setq org-stat--layout (cons org-stat-content-width org-stat-margin)
           org-stat--live nil)
     (erase-buffer)
-    (org-stat--tabs)
+    ;; The header names the whole dashboard, so it comes first, above the tabs.
+    (insert "\n")
     (org-stat--insert-tracked 'header)
+    (org-stat--tabs)
     (when org-stat--hints-shown (org-stat--insert-hints))
     (when (zerop (org-stat-report-total org-stat--report))
       (insert "\n" org-stat-margin (org-stat--muted "No clocks in this period.\n")))

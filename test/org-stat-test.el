@@ -292,14 +292,16 @@ CLOCK: [2026-01-03 Sat 08:00]
     (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 100)))
       (org-stat-filter-tag "home")
       (goto-char (point-min))
+      ;; The header comes first, above the tabs, in its own badge style.
       (search-forward " DAY")
-      (should (eq (get-text-property (1- (point)) 'face) 'org-stat-badge))
+      (should (eq (get-text-property (1- (point)) 'face) 'org-stat-badge-header))
+      (should (< (point) (save-excursion (search-forward "◈ All"))))
       (let ((line (buffer-substring-no-properties (pos-bol) (pos-eol))))
         ;; The filter sits in the middle, between the period and the total.
         (should (string-match-p "DAY .*  #home  ×  x  .*Total  1:00 $" line)))
-      ;; Text beside badges, like the date, has no background of its own.
+      ;; The dates beside the badge are bold, with no background of their own.
       (search-forward "Thursday")
-      (should-not (get-text-property (1- (point)) 'face))
+      (should (equal (get-text-property (1- (point)) 'face) 'bold))
       (search-forward "#home")
       (should (eq (get-text-property (point) 'face) 'org-stat-badge-muted))
       (let ((filter (point)))
