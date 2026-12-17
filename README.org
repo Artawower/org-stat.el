@@ -48,31 +48,36 @@ with the same time to create and visit it, e.g. with org-node:
 #+END_SRC
 
 * Habits
-The Habits tab shows a row of day cells for every agenda heading with a
-=HABIT= property. A cell's color is its progress towards =HABIT_GOAL=:
+The Habits tab shows a row of day cells for every Org habit (=:STYLE: habit=),
+read from plain Org data that other tools can share:
 
-| =HABIT= | Daily value                          | =HABIT_GOAL= default | =RET= on a cell                      |
-|---------+--------------------------------------+----------------------+--------------------------------------|
-| =time=  | Minutes from the entry's =CLOCK= lines | 30 minutes           | Clock in/out today, add minutes earlier |
-| =count= | =- Count N [date]= log lines           | 1                    | +1                                   |
-| =check= | =- Count 1 [date]= log lines           | 1                    | Toggle                               |
+| Property             | Meaning                                    | Fallback                         |
+|----------------------+--------------------------------------------+----------------------------------|
+| =HABIT_REPETITIONS=  | Completions a day needs, default 1         | =:repetitions= in =OWH_CONFIG=   |
+| =HABIT_DAYS=         | Due weekdays, e.g. =mon wed fri=, default all | =:only-days= in =OWH_CONFIG=  |
+| =Effort=             | Time per completion; clocks show progress  |                                  |
 
-Org habits (=:STYLE: habit=) without a =HABIT= property are =check= habits,
-done on the days of their =State "DONE"= and =CLOSING NOTE= log lines.
+A completion is a =- State "DONE"= or =- CLOSING NOTE= log line, as Org writes
+when a repeating task is done. A day is complete with enough completions;
+until then its cell fills with completions or with clocked time against the
+effort. Days a habit is not due stay blank and do not break its streak.
 
-=C-u RET= or =-= steps a count back; a day at zero loses its line. Changes go
-where Org puts logs (=org-log-into-drawer=) and the file is saved unless
-=org-stat-save-habits= is nil. Everything is plain Org, so other tools can read
-and write the same format:
+=RET= on a cell logs a completion. The one that reaches today's goal runs
+=org-todo=, so the repeater moves as in the agenda; others, and past days, get
+a state change line. =C-u RET= or =-= removes a day's completion after asking.
+The file is saved unless =org-stat-save-habits= is nil.
 
 #+BEGIN_SRC org
-,* English words
+,* TODO English words
+SCHEDULED: <2026-12-18 Fri .+1d>
 :PROPERTIES:
-:HABIT:      count
-:HABIT_GOAL: 5
+:STYLE:             habit
+:Effort:            0:15
+:HABIT_REPETITIONS: 2
+:HABIT_DAYS:        mon tue wed thu fri
 :END:
 :LOGBOOK:
-- Count 3 [2026-12-18 Fri]
+- State "DONE"       from "TODO"       [2026-12-18 Fri 09:12]
 :END:
 #+END_SRC
 
