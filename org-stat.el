@@ -472,11 +472,12 @@ Open clocks of the running task end at NOW."
             (concat "\n" org-stat-margin))
           text))
 
-(defun org-stat-insert-heading (widget &optional detail)
-  "Insert the icon and title of WIDGET, followed by DETAIL text."
+(defun org-stat-insert-heading (widget &optional detail count)
+  "Insert the icon and title of WIDGET with COUNT beside it, then DETAIL text."
   (let ((properties (alist-get widget org-stat--widgets)))
     (insert "\n" org-stat-margin
-            (org-stat-badge (concat (plist-get properties :icon) "  " (plist-get properties :title))))
+            (org-stat-badge (concat (plist-get properties :icon) "  " (plist-get properties :title)))
+            (if count (format " %s" count) ""))
     (when detail (org-stat--insert-beside "    " detail))
     (insert "\n\n")))
 
@@ -900,7 +901,7 @@ Days are colored by SCALE when DAYS include them."
 
 (defun org-stat--tag-rows (totals total)
   "Insert the tags heading and a bar for each tag of TOTALS out of TOTAL."
-  (org-stat-insert-heading 'tags (org-stat--muted "Shared time counts once per tag"))
+  (org-stat-insert-heading 'tags (org-stat--muted "Shared time counts once per tag") (length totals))
   (let ((longest (cl-loop for (tag . _) in totals maximize (string-width tag))))
     (pcase-dolist (`(,tag . ,minutes) totals)
       (org-stat--duration-column minutes)
@@ -943,7 +944,7 @@ Days are colored by SCALE when DAYS include them."
 (defun org-stat--tasks (report)
   "Insert the clocked tasks of REPORT, longest first."
   (when-let* ((rows (org-stat-report-tasks report)))
-    (org-stat-insert-heading 'tasks (org-stat--muted (number-to-string (length rows))))
+    (org-stat-insert-heading 'tasks nil (length rows))
     (let ((overlap (- (cl-loop for row in rows sum (org-stat-task-minutes row))
                       (org-stat-report-total report))))
       (when (> overlap 0)
@@ -1164,7 +1165,7 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
 (defun org-stat-header-period (_report)
   "Return the shown period as a badge followed by its dates."
   (pcase-let ((`(,unit ,start ,end) org-stat--view))
-    (concat (org-stat-badge (upcase (symbol-name unit))) "  "
+    (concat (org-stat-badge (upcase (symbol-name unit))) " "
             (when (eq unit 'day) (org-stat--date start "%A ")) (org-stat--date start)
             (when (> (- end start) 1) (concat (org-stat--muted "  →  ") (org-stat--date (1- end)))))))
 

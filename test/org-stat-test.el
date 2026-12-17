@@ -150,7 +150,7 @@ CLOCK: [2026-01-03 Sat 08:00]
 (ert-deftest org-stat-dashboard-opens-today-with-every-builtin-widget ()
   (org-stat-test--with-dashboard (default-value 'org-stat-tabs)
     (let ((text (org-stat-test--text)))
-      (should (string-search " DAY   Thursday 01 Jan 2026" text))
+      (should (string-search " DAY  Thursday 01 Jan 2026" text))
       (should (string-search "Total  3:00 " text))
       (dolist (heading '("◷  Timeline" "◆  Tasks" "#  Tags" "09:00 ━ 11:00" "Task A" "#work"))
         (should (string-search heading text)))
@@ -277,6 +277,8 @@ CLOCK: [2026-01-03 Sat 08:00]
       (let ((line (buffer-substring-no-properties (pos-bol) (pos-eol))))
         ;; The filter sits in the middle, between the period and the total.
         (should (string-match-p "DAY .*  #home  ×  x  .*Total  1:00 $" line)))
+      ;; Text beside badges, like the date, has no background of its own.
+      (should-not (get-text-property (1+ (point)) 'face))
       (search-forward "#home")
       (should (eq (get-text-property (point) 'face) 'org-stat-badge-muted))
       (push-button (point))
@@ -284,6 +286,9 @@ CLOCK: [2026-01-03 Sat 08:00]
       ;; Widget headings are badges too.
       (search-forward "◆  Tasks")
       (should (eq (get-text-property (1- (point)) 'face) 'org-stat-badge))
+      ;; Tasks and tags show their count beside the title.
+      (should (looking-at "  2\n"))
+      (search-forward "#  Tags  2  ")
       (let ((org-stat-badges nil)
             (org-stat-header-slots '(:left nil :middle nil :right (lambda (_) "RIGHT"))))
         (org-stat--render)
