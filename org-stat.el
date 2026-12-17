@@ -462,7 +462,12 @@ Open clocks of the running task end at NOW."
     (when (> (current-column) indent)
       (insert (if (<= (+ (current-column) 2 (string-width text)) (org-stat--right-edge))
                   "  " "\n")))
-    (indent-to indent)))
+    (org-stat--indent-to indent)))
+
+(defun org-stat--indent-to (column &optional minimum)
+  "Insert spaces up to COLUMN, at least MINIMUM, like `indent-to'.
+The spaces carry no properties, so they never extend a badge or button."
+  (insert (make-string (max (or minimum 0) (- column (current-column))) ?\s)))
 
 (defun org-stat--insert-beside (separator text)
   "Insert TEXT after SEPARATOR, or on a new line when both do not fit."
@@ -608,7 +613,7 @@ Spare columns are shared between months."
   (pcase-dolist (`(,column . ,label) layout)
     (when (and label (<= (current-column) column)
                (<= (+ column (string-width label)) (org-stat--right-edge)))
-      (indent-to column)
+      (org-stat--indent-to column)
       (insert (org-stat--styled label 'org-stat-label))))
   (insert "\n"))
 
@@ -626,7 +631,7 @@ Cells are colored by SCALE."
              (dotimes (i 7)
                (insert org-stat-margin (org-stat--styled (org-stat--weekday i) 'org-stat-label))
                (cl-loop for (column) in layout for index from (+ first i) by 7
-                        do (indent-to column) (org-stat--cell days index scale 1))
+                        do (org-stat--indent-to column) (org-stat--cell days index scale 1))
                (insert "\n")))))
 
 (defun org-stat--heatmap (report)
@@ -742,7 +747,7 @@ Days are colored by SCALE when DAYS include them."
 
 (defun org-stat--axis (width label-width)
   "Insert hour labels over a timeline of WIDTH columns after LABEL-WIDTH."
-  (indent-to (+ (length org-stat-margin) label-width 3))
+  (org-stat--indent-to (+ (length org-stat-margin) label-width 3))
   (dotimes (i 4)
     (let ((size (- (/ (* (1+ i) width) 4) (/ (* i width) 4))))
       (insert (org-stat--styled (string-pad (format "%02d" (* i 6)) size) 'org-stat-label))))
@@ -771,14 +776,14 @@ Days are colored by SCALE when DAYS include them."
   "Insert the clocked periods of DAY as muted time ranges from COLUMN."
   (let ((end (org-stat--midnight (1+ (org-stat-day-date day))))
         (gap (concat "  " (cadr org-stat-timeline-glyphs) "  ")))
-    (indent-to column)
+    (org-stat--indent-to column)
     (dolist (span (org-stat-day-spans day))
       (let ((label (org-stat--span-label span end)))
         (when (> (current-column) column)
           (if (< (+ (current-column) (string-width gap) (string-width label)) (org-stat--right-edge))
               (insert (org-stat--muted gap))
             (insert "\n")
-            (indent-to column)))
+            (org-stat--indent-to column)))
         (insert (org-stat--muted label))))
     (insert "\n")))
 
@@ -936,7 +941,7 @@ Lines keep the faces Org gives them, without the user's mode hooks."
       (org-stat--duration-column minutes)
       (let ((bar-start (+ (current-column) longest 3)))
         (org-stat--tag-link tag)
-        (indent-to bar-start)
+        (org-stat--indent-to bar-start)
         (org-stat--tag-bar minutes total)))))
 
 (defun org-stat--title (task)
@@ -962,7 +967,7 @@ Lines keep the faces Org gives them, without the user's mode hooks."
     (org-stat--task-button task (truncate-string-to-width title (max 2 (- right left)) nil nil "…"))
     (when inline
       (dolist (tag tags) (insert " ") (org-stat--tag-link tag)))
-    (indent-to (- end (string-width file)) 1)
+    (org-stat--indent-to (- end (string-width file)) 1)
     (insert (propertize file 'face 'org-stat-muted 'help-echo (org-stat-task-file task)) "\n")
     (when (and tags (not inline))
       (dolist (tag tags)
@@ -1176,7 +1181,7 @@ Unchanged text stays in place, so the mouse highlight does not flicker."
   "Insert TEXT flush with the right edge, on a new line when it does not fit."
   (let ((column (- (org-stat--right-edge) (string-width text))))
     (when (> (+ (current-column) 2) column) (insert "\n"))
-    (indent-to (max column (length org-stat-margin)))
+    (org-stat--indent-to (max column (length org-stat-margin)))
     (insert text)))
 
 (defun org-stat-badge (text &optional state)
@@ -1230,7 +1235,7 @@ STATE is nil, `active', `muted' or a face.  Badges are boxes unless
     (when middle
       (let ((column (+ (length org-stat-margin)
                        (/ (- org-stat-content-width (string-width middle)) 2))))
-        (if (< (+ (current-column) 2) column) (indent-to column) (insert "\n" org-stat-margin))
+        (if (< (+ (current-column) 2) column) (org-stat--indent-to column) (insert "\n" org-stat-margin))
         (insert middle)))
     (when right (org-stat--insert-right right))
     (insert "\n")))

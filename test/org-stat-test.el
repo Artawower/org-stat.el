@@ -289,7 +289,13 @@ CLOCK: [2026-01-03 Sat 08:00]
       (should-not (get-text-property (1- (point)) 'face))
       (search-forward "#home")
       (should (eq (get-text-property (point) 'face) 'org-stat-badge-muted))
-      (push-button (point))
+      (let ((filter (point)))
+        ;; Padding after a badge never inherits its background.
+        (search-forward "×  x ")
+        (should-not (get-text-property (point) 'face))
+        (re-search-forward "◷ Timeline +")
+        (should-not (get-text-property (1- (point)) 'face))
+        (push-button filter))
       (should-not org-stat--filter)
       ;; Widget headings are badges too.
       ;; Tasks and tags show their count beside the title and their detail at the right edge.
