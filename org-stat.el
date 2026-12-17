@@ -167,6 +167,8 @@ note widget and `org-stat-daily-note'."
   "Weekday row of the month calendars.")
 (defface org-stat-today '((t :inherit org-stat-selected))
   "Today in the month calendars.")
+(defface org-stat-hover '((t :inherit highlight))
+  "Days and months under the mouse.")
 
 (defconst org-stat--untagged "[untagged]"
   "Category of tasks without tags.")
@@ -466,8 +468,8 @@ Open clocks of the running task end at NOW."
   "Return TEXT in FACE as a button that opens DAY."
   (let ((date (org-stat-day-date day)))
     (make-text-button (copy-sequence text) nil 'face face 'day date 'action #'org-stat--day-button
-                      'help-echo (concat (org-stat--date date) "  "
-                                         (org-stat--duration (org-stat-day-minutes day))))))
+                      'mouse-face 'org-stat-hover 'help-echo (concat (org-stat--date date) "  "
+                                                                     (org-stat--duration (org-stat-day-minutes day))))))
 
 (defun org-stat--day-link (day text face)
   "Insert TEXT in FACE as a button that opens DAY."
@@ -615,6 +617,16 @@ Cells are colored by SCALE."
              (org-stat--day-text day text (org-stat--heat-background (get-text-property 0 'face glyph)))))
           (t (org-stat--day-text day text (if weekend 'org-stat-muted 'default))))))
 
+(defun org-stat--month-button (button)
+  "Open the month of BUTTON."
+  (org-stat--show (org-stat--period 'month (button-get button 'month))))
+
+(defun org-stat--month-title (first title)
+  "Return TITLE as a button that opens the month starting on absolute day FIRST."
+  (make-text-button (org-stat--center title org-stat--month-width) nil
+                    'face 'org-stat-month 'mouse-face 'org-stat-hover 'month first
+                    'action #'org-stat--month-button 'help-echo (concat "Open " title)))
+
 (defun org-stat--month-lines (month year days scale)
   "Return the title, weekdays and six week lines of MONTH of YEAR.
 Days are colored by SCALE when DAYS include them."
@@ -623,7 +635,7 @@ Days are colored by SCALE when DAYS include them."
          (start (org-stat--monday first))
          (title (format "%s %d" (aref calendar-month-name-array (1- month)) year)))
     (append
-     (list (org-stat--styled (org-stat--center title org-stat--month-width) 'org-stat-month)
+     (list (org-stat--month-title first title)
            (org-stat--styled (mapconcat (lambda (i) (format "%2s " (truncate-string-to-width
                                                                     (org-stat--weekday i) 2)))
                                         (number-sequence 0 6) "")
@@ -1140,8 +1152,12 @@ Days are colored by SCALE when DAYS include them."
 (defun org-stat--show (view &optional tab)
   "Scan the agenda for VIEW and display it on TAB, by default the current one."
   (setq org-stat--all-tasks (org-stat--read-tasks (nth 1 view) (nth 2 view)))
-  (unless (and (eq (car view) 'day) (eq (car org-stat--view) 'day))
-    (setq org-stat--back (and (eq (car view) 'day) org-stat--view
+  ;; Remember where a drill-down into a shorter period started; moving within it keeps that.
+  (unless (eq (car view) (car org-stat--view))
+    (setq org-stat--back (and org-stat--view
+                              (<= (nth 1 org-stat--view) (nth 1 view))
+                              (<= (nth 2 view) (nth 2 org-stat--view))
+                              (not (equal view org-stat--view))
                               (cons org-stat--tab org-stat--view))))
   (setq org-stat--view view
         org-stat--report (org-stat--summarize))
