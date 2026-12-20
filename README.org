@@ -48,8 +48,9 @@ with the same time to create and visit it, e.g. with org-node:
 #+END_SRC
 
 * Habits
-The Habits tab shows a row of day cells for every Org habit (=:STYLE: habit=),
-read from plain Org data that other tools can share:
+The Habits tab shows a row of day cells for every Org habit. The =STYLE= value
+is case-insensitive: =habit=, =Habit= and =HABIT= all work. The tab reads
+plain Org properties that other tools can share:
 
 | Property             | Meaning                                    | Fallback                         |
 |----------------------+--------------------------------------------+----------------------------------|

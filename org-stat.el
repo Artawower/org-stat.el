@@ -1082,7 +1082,7 @@ A running clock ends at NOW."
 (defun org-stat--habit-at-point (now)
   "Return the Org habit (STYLE habit) of the heading at point, or nil.
 A running clock ends at NOW."
-  (when (equal (org-entry-get nil "STYLE") "habit")
+  (when (string-equal-ignore-case (or (org-entry-get nil "STYLE") "") "habit")
     (pcase-let ((`(,done ,minutes) (org-stat--habit-logs now))
                 (effort (org-entry-get nil "EFFORT")))
       (make-org-stat-habit
@@ -1098,7 +1098,8 @@ A running clock ends at NOW."
       (with-current-buffer (org-get-agenda-file-buffer file)
         (org-with-wide-buffer
          (goto-char (point-min))
-         (while (re-search-forward "^[ \t]*:STYLE:[ \t]+habit" nil t)
+         (while (let ((case-fold-search t))
+                  (re-search-forward "^[ \t]*:STYLE:[ \t]+habit" nil t))
            (unless (org-before-first-heading-p)
              (org-back-to-heading t)
              (when-let* ((habit (org-stat--habit-at-point now)))

@@ -574,6 +574,17 @@ weekdays from OWH_CONFIG with a note, and a non-habit with an effort.")
             ;; Days a habit is not due do not break its streak.
             (should (equal (org-stat--habit-stats sport) "2 days  2 streak"))))))))
 
+(ert-deftest org-stat-habits-ignore-style-case ()
+  (let ((org-stat-test--agenda
+         (concat "* Apply for jobs\n:PROPERTIES:\n:STYLE: Habit\n:END:\n"
+                 "* Read\n:PROPERTIES:\n:STYLE: HABIT\n:END:\n"
+                 "* Other\n:PROPERTIES:\n:STYLE: habitual\n:END:\n")))
+    (org-stat-test--with-agenda
+      (with-current-buffer (org-get-agenda-file-buffer (car org-agenda-files))
+        (let ((case-fold-search nil))
+          (should (equal (mapcar #'org-stat-habit-title (org-stat--habits))
+                         '("Apply for jobs" "Read"))))))))
+
 (ert-deftest org-stat-habits-plain-properties-win ()
   (let ((org-stat-test--agenda "* TODO Run\n:PROPERTIES:\n:STYLE: habit\n:HABIT_REPETITIONS: 2\n:HABIT_DAYS: Tue thu\n:OWH_CONFIG: (:window-specs ((:repetitions 5)) :only-days (:monday))\n:END:\n"))
     (org-stat-test--with-agenda
