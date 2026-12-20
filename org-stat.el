@@ -5,7 +5,7 @@
 ;; Author: Artur Yaroshenko <artawower@protonmail.com>
 ;; URL: https://github.com/artawower/org-stat.el
 ;; Package-Requires: ((emacs "29.1") (org "9.6"))
-;; Version: 0.1.1
+;; Version: 0.1.2
 ;; Keywords: calendar, outlines
 
 ;; This program is free software; you can redistribute it and/or modify
@@ -549,7 +549,7 @@ header share this layout."
     ;; A fresh mouse-face per cell: Emacs highlights a run of `eq' values as one region.
     (make-text-button (copy-sequence text) nil 'face face 'day date 'action #'org-stat--day-button
                       'mouse-face (list 'org-stat-hover) 'help-echo (concat (org-stat--date date) "  "
-                                                                     (org-stat--duration (org-stat-day-minutes day))))))
+                                                                            (org-stat--duration (org-stat-day-minutes day))))))
 
 (defun org-stat--day-link (day text face)
   "Insert TEXT in FACE as a button that opens DAY."
