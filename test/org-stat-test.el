@@ -585,6 +585,16 @@ weekdays from OWH_CONFIG with a note, and a non-habit with an effort.")
           (should (equal (mapcar #'org-stat-habit-title (org-stat--habits))
                          '("Apply for jobs" "Read"))))))))
 
+(ert-deftest org-stat-habits-count-repeated-timestamps ()
+  ;; Past completions logged from the dashboard all share noon as their time.
+  (let ((org-stat-test--agenda
+         (concat "* TODO Apply\n:PROPERTIES:\n:STYLE: habit\n:HABIT_REPETITIONS: 6\n:END:\n"
+                 (apply #'concat (make-list 3 "- State \"DONE\"       from \"TODO\"       [2026-12-15 Tue 12:00]\n"))
+                 "- CLOSING NOTE [2026-12-15 Tue 12:00]\n"
+                 "- CLOSING NOTE [2026-12-15 Tue 15:23]\n")))
+    (org-stat-test--with-agenda
+      (should (= (org-stat--habit-done (car (org-stat--habits)) (org-stat-test--day 12 15 2026)) 4)))))
+
 (ert-deftest org-stat-habits-plain-properties-win ()
   (let ((org-stat-test--agenda "* TODO Run\n:PROPERTIES:\n:STYLE: habit\n:HABIT_REPETITIONS: 2\n:HABIT_DAYS: Tue thu\n:OWH_CONFIG: (:window-specs ((:repetitions 5)) :only-days (:monday))\n:END:\n"))
     (org-stat-test--with-agenda

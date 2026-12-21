@@ -5,7 +5,7 @@
 ;; Author: Artur Yaroshenko <artawower@protonmail.com>
 ;; URL: https://github.com/artawower/org-stat.el
 ;; Package-Requires: ((emacs "29.1") (org "9.6"))
-;; Version: 0.1.2
+;; Version: 0.1.3
 ;; Keywords: calendar, outlines
 
 ;; This program is free software; you can redistribute it and/or modify
@@ -1061,7 +1061,7 @@ Lines keep the faces Org gives them, without the user's mode hooks."
   "Return tables of completions and clocked minutes per day of this entry.
 A running clock ends at NOW."
   (let ((done (make-hash-table)) (minutes (make-hash-table))
-        (limit (org-stat--entry-end)) seen)
+        (limit (org-stat--entry-end)) states notes)
     (save-excursion
       (while (re-search-forward org-clock-line-re limit t)
         (pcase-let ((`(,a . ,b) (or (org-stat--clock 0 most-positive-fixnum now) '(0 . 0))))
@@ -1072,11 +1072,12 @@ A running clock ends at NOW."
               (setq a next))))))
     (save-excursion
       (while (re-search-forward org-stat--done-re limit t)
-        (let ((stamp (match-string 1)) (date (match-string 2)))
-          ;; A state change and a closing note of one completion share a timestamp.
-          (unless (member stamp seen)
-            (push stamp seen)
-            (cl-incf (gethash (org-time-string-to-absolute date) done 0))))))
+        (let ((log (cons (match-string 1) (match-string 2))))
+          (if (string-search "CLOSING NOTE" (match-string 0)) (push log notes) (push log states)))))
+    ;; Every state change counts, even with equal timestamps; a closing note
+    ;; counts only when no state change shares its timestamp.
+    (dolist (log (append states (cl-remove-if (lambda (note) (assoc (car note) states)) notes)))
+      (cl-incf (gethash (org-time-string-to-absolute (cdr log)) done 0)))
     (list done minutes)))
 
 (defun org-stat--habit-at-point (now)
